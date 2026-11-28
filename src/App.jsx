@@ -89,6 +89,11 @@ export default function App() {
   const [samplerPlayMode, setSamplerPlayMode] = useState('random');
 
   const containerRef = useRef(null);
+  // Mirror of uiVisible for callbacks that must not close over it, plus the
+  // timestamp of the last canvas press that dismissed the chrome.
+  const uiVisibleRef = useRef(false);
+  uiVisibleRef.current = uiVisible;
+  const uiDismissedAtRef = useRef(0);
   const toggleSound = useCallback(() => setSoundEnabled(prev => !prev), []);
   const { playStampSound, initAudio, updatePad, preloadPack } = useAudioSynth({
     waveform: soundWaveform,
@@ -275,6 +280,8 @@ export default function App() {
 
   const handleForegroundClick = useCallback((e) => {
     if (!fgChangeOnClick) return;
+    // The press that dismissed the chrome must not also swap the image.
+    if (performance.now() - uiDismissedAtRef.current < 500) return;
     // ignore clicks on UI
     if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen') || e.target.closest('.capture-fab') || e.target.closest('.ui-toggle-fab')) return;
     setFgIndex(prev => {
@@ -297,6 +304,14 @@ export default function App() {
 
   const handleToggleUI = useCallback(() => {
     setUiVisible(prev => !prev);
+  }, []);
+
+  // Tapping/clicking the artwork hides the chrome again (mobile has no H key).
+  const handleCanvasInteract = useCallback(() => {
+    if (!uiVisibleRef.current) return;
+    uiVisibleRef.current = false;
+    uiDismissedAtRef.current = performance.now();
+    setUiVisible(false);
   }, []);
 
   const handleToggleHelp = useCallback(() => {
@@ -675,6 +690,7 @@ export default function App() {
         maxStamps={maxStamps}
         onStamp={handleStamp}
         onPadMove={handlePadMove}
+        onCanvasInteract={handleCanvasInteract}
         statsRef={statsRef}
         started={started}
       />

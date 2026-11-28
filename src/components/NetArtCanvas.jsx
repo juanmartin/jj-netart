@@ -55,6 +55,7 @@ export default function NetArtCanvas({
   maxStamps = 180,
   onStamp,
   onPadMove,
+  onCanvasInteract,
   statsRef = null,
   started = true
 }) {
@@ -74,6 +75,7 @@ export default function NetArtCanvas({
     maxStamps,
     onStamp,
     onPadMove,
+    onCanvasInteract,
     statsRef,
   };
 
@@ -330,6 +332,15 @@ export default function NetArtCanvas({
     handleMove(e.clientX, e.clientY);
   }, []);
 
+  // Mouse press on the artwork also dismisses the chrome. Touch is handled by
+  // the native touchstart listener above (React's onMouseDown fires late and
+  // unreliably on touch), so this only covers real pointers.
+  const onMouseDown = useCallback((e) => {
+    if (e.button !== 0) return;
+    const onInteractCb = propsRef.current.onCanvasInteract;
+    if (onInteractCb) onInteractCb();
+  }, []);
+
   // Size both layers (DPR-capped) and preserve the baked bitmap on resize.
   useEffect(() => {
     const sizeCanvases = () => {
@@ -402,6 +413,10 @@ export default function NetArtCanvas({
     const handleTouchStart = (e) => {
       if (e.touches.length === 0) return;
       demoCancelledRef.current = true;
+      // Any tap on the artwork dismisses the floating chrome (mobile has no
+      // H key, and the MENU pill is replaced by the panel once it opens).
+      const onInteractCb = propsRef.current.onCanvasInteract;
+      if (onInteractCb) onInteractCb();
       const t = e.touches[0];
       lastPosRef.current = { x: t.clientX, y: t.clientY };
       const onPadMoveCb = propsRef.current.onPadMove;
@@ -482,6 +497,7 @@ export default function NetArtCanvas({
       className="canvas-layer"
       style={{ mixBlendMode: blendMode }}
       onMouseMove={onMouseMove}
+      onMouseDown={onMouseDown}
     >
       <canvas ref={bakeCanvasRef} className="bake-canvas" style={canvasStyle} />
       <canvas ref={activeCanvasRef} className="active-canvas" style={canvasStyle} />

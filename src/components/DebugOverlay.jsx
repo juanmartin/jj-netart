@@ -26,19 +26,15 @@ export default function DebugOverlay({ visible, statsRef, bgTotal, maxStamps }) 
       if (acc >= 500) {
         const s = (statsRef && statsRef.current) || {};
         const mem = (performance.memory && performance.memory.usedJSHeapSize) || null;
-        let domNodes = null;
-        try {
-          domNodes = document.querySelectorAll('.stamp').length;
-        } catch {}
         setSnap({
           fps: (frames * 1000) / acc,
           ms: acc / frames,
           worst,
           domStamps: s.domStamps ?? 0,
-          domNodes,
           baked: s.bakedTotal ?? 0,
           voices: s.voices ?? 0,
           cache: s.cacheSize ?? 0,
+          audioState: s.audioState || 'none',
           mem: mem != null ? mem / 1048576 : null,
         });
         acc = 0;
@@ -69,8 +65,8 @@ export default function DebugOverlay({ visible, statsRef, bgTotal, maxStamps }) 
       {row('FRAME', snap.ms.toFixed(1) + 'ms', snap.ms > 33.4)}
       {row('WORST', snap.worst.toFixed(0) + 'ms', snap.worst > 50)}
       {row('STAMPS', `${snap.domStamps}/${maxStamps === 0 ? '∞' : maxStamps}`, snap.domStamps >= 400)}
-      {row('DOM .stamp', snap.domNodes == null ? 'n/a' : snap.domNodes, snap.domNodes != null && snap.domNodes >= 400)}
       {row('BAKED', snap.baked, false)}
+      {row('AUDIO', snap.audioState, snap.audioState !== 'running')}
       {row('VOICES', snap.voices, snap.voices > 6)}
       {row('SMP CACHE', `${snap.cache}/25`, false)}
       {row('BG', `${Math.min(2, bgTotal)}/${bgTotal}`, false)}

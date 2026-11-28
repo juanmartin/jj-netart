@@ -63,6 +63,8 @@ export function useAudioSynth(config = {}) {
   };
 
   const audioCtxRef = useRef(null);
+  // True once the silent-buffer unlock has run inside a real gesture.
+  const unlockedRef = useRef(false);
   const delayNodeRef = useRef(null);
   const feedbackGainRef = useRef(null);
   const wetGainRef = useRef(null);
@@ -94,6 +96,8 @@ export function useAudioSynth(config = {}) {
     if (!stats) return;
     stats.current.voices = activeVoicesRef.current.length;
     stats.current.cacheSize = sampleCacheRef.current.size;
+    const ctx = audioCtxRef.current;
+    stats.current.audioState = ctx ? ctx.state : 'none';
   }, []);
 
   const ensureSampleBuffer = useCallback((url) => {
@@ -182,6 +186,7 @@ export function useAudioSynth(config = {}) {
       if (AudioCtx) {
         try {
           audioCtxRef.current = new AudioCtx();
+          audioCtxRef.current.addEventListener?.('statechange', () => reportAudioStats());
         } catch {
           return;
         }
@@ -189,17 +194,77 @@ export function useAudioSynth(config = {}) {
     }
     const ctx = audioCtxRef.current;
     if (!ctx) return;
+
+    // iOS routes Web Audio through the "ambient" session by default, and the
+    // hardware Ring/Silent switch mutes that. Declaring playback keeps sound
+    // audible with the switch flipped (iOS 17.4+; a no-op elsewhere).
+    try {
+      if (navigator.audioSession && navigator.audioSession.type !== 'playback') {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch {}
+
     // iOS Safari reports 'interrupted' after a lock screen / tab switch;
     // resume both suspended and interrupted contexts.
-    if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
-      ctx.resume().catch(() => {});
+    if (ctx.state !== 'running') {
+      const p = ctx.resume();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
     }
+
+    // Silent-buffer unlock: on WebKit, resume() alone can leave the context
+    // suspended when the gesture didn't register as user activation. Starting
+    // a 1-sample buffer inside the gesture flips it to 'running' for good.
+    if (!unlockedRef.current) {
+      try {
+        const buf = ctx.createBuffer(1, 1, ctx.sampleRate || 44100);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.connect(ctx.destination);
+        src.start(0);
+        src.onended = () => { try { src.disconnect(); } catch {} };
+        unlockedRef.current = true;
+      } catch {}
+    }
+
     ensureDelayGraph();
     // First unlock with nothing in flight: warm the active pack right away.
     if (sampleCacheRef.current.size === 0 && sampleInflightRef.current.size === 0) {
       preloadPack(configRef.current.samplerPack);
     }
-  }, [ensureDelayGraph, preloadPack]);
+    reportAudioStats();
+  }, [ensureDelayGraph, preloadPack, reportAudioStats]);
+
+  // Mobile WebKit suspends / interrupts the context on lock, tab switch and
+  // some audio-route changes — and a resume attempted outside a gesture fails
+  // silently. Retry on every user gesture until it sticks, and again whenever
+  // the page returns to the foreground, so sound recovers without a reload.
+  useEffect(() => {
+    const retryResume = () => {
+      const ctx = audioCtxRef.current;
+      if (!ctx || ctx.state === 'running') return;
+      const p = ctx.resume();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+      reportAudioStats();
+    };
+    const onForeground = () => {
+      if (document.visibilityState === 'hidden') return;
+      retryResume();
+    };
+    window.addEventListener('pointerdown', retryResume, true);
+    window.addEventListener('touchend', retryResume, true);
+    window.addEventListener('keydown', retryResume, true);
+    window.addEventListener('pageshow', onForeground);
+    window.addEventListener('focus', onForeground);
+    document.addEventListener('visibilitychange', onForeground);
+    return () => {
+      window.removeEventListener('pointerdown', retryResume, true);
+      window.removeEventListener('touchend', retryResume, true);
+      window.removeEventListener('keydown', retryResume, true);
+      window.removeEventListener('pageshow', onForeground);
+      window.removeEventListener('focus', onForeground);
+      document.removeEventListener('visibilitychange', onForeground);
+    };
+  }, [reportAudioStats]);
 
   // Keep persistent delay graph in sync when params change
   useEffect(() => {
