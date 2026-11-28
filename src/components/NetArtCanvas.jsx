@@ -29,6 +29,20 @@ const compositeMap = {
 const getDpr = () =>
   Math.min(window.devicePixelRatio || 1, window.innerWidth <= 900 ? 1.5 : 2);
 
+// Auto-scale stamp size & spacing on compact mobile viewports (short side < 768px)
+// so presets designed on desktop (310px–600px stamps) don't swallow the entire
+// phone screen. Desktop, laptops, and hi-res TVs (short side >= 768px) always
+// return 1.0 (100% untouched).
+const getMobileShapeScale = () => {
+  const w = window.innerWidth || 1200;
+  const h = window.innerHeight || 800;
+  const shortSide = Math.min(w, h);
+  if (shortSide >= 768) return 1;
+  // Smoothly scale relative to an 820px baseline, clamped to [0.42, 0.72]
+  // e.g. 390px phone -> ~0.48x (465px default stamp -> ~221px; 600px -> ~285px)
+  return Math.max(0.42, Math.min(0.72, shortSide / 820));
+};
+
 export default function NetArtCanvas({
   images,
   stampSize = 120,
@@ -68,7 +82,7 @@ export default function NetArtCanvas({
   const activeCanvasRef = useRef(null);
   const bakeCtxRef = useRef(null);
   const activeCtxRef = useRef(null);
-  const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
+  const sizeRef = useRef({ w: 0, h: 0, dpr: 1, shapeScale: getMobileShapeScale() });
 
   // Live stamps live in a plain array ref — NOT React state. Pointer moves
   // must never trigger a React render; the rAF loop below owns all painting.
@@ -250,6 +264,8 @@ export default function NetArtCanvas({
         ? 1
         : 1 + (Math.random() * 2 - 1) * currentScaleJitter;
     const id = stampIdRef.current++;
+    const shapeScale = sizeRef.current.shapeScale || getMobileShapeScale();
+    const effectiveStampSize = Math.round(currentStampSize * shapeScale);
 
     const newStamp = {
       id,
@@ -260,7 +276,7 @@ export default function NetArtCanvas({
       scale,
       opacity: currentOpacity,
       blendMode: currentBlendMode,
-      size: currentStampSize,
+      size: effectiveStampSize,
       createdAt: performance.now(),
     };
 
@@ -298,7 +314,12 @@ export default function NetArtCanvas({
 
     const dx = clientX - lastPosRef.current.x;
     const dy = clientY - lastPosRef.current.y;
-    if (Math.sqrt(dx * dx + dy * dy) >= currentSpacing) {
+    const shapeScale = sizeRef.current.shapeScale || 1;
+    const effectiveSpacing =
+      shapeScale < 1 && currentSpacing > 2
+        ? Math.max(2, currentSpacing * Math.sqrt(shapeScale))
+        : currentSpacing;
+    if (Math.sqrt(dx * dx + dy * dy) >= effectiveSpacing) {
       lastPosRef.current = { x: clientX, y: clientY };
       createStamp(clientX, clientY);
     }
@@ -344,7 +365,7 @@ export default function NetArtCanvas({
       activeCtx.setTransform(ndpr, 0, 0, ndpr, 0, 0);
       activeCtxRef.current = activeCtx;
 
-      sizeRef.current = { w: nw, h: nh, dpr: ndpr };
+      sizeRef.current = { w: nw, h: nh, dpr: ndpr, shapeScale: getMobileShapeScale() };
 
       if (temp) {
         try {

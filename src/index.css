@@ -896,6 +896,36 @@ html, body {
     font-size: 9px;
   }
 
+  .capture-fab {
+    width: 50px;
+    height: 50px;
+    bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .capture-fab-inner {
+    width: 22px;
+    height: 22px;
+  }
+
+  .ui-toggle-fab {
+    font-size: 9px;
+    padding: 6px 10px;
+    right: calc(14px + env(safe-area-inset-right, 0px));
+    bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .start-icon,
+  .start-rings {
+    width: 56px;
+    height: 56px;
+  }
+
+  .debug-overlay {
+    font-size: 9px;
+    padding: 6px 8px;
+    min-width: 128px;
+  }
+
   .control-panel {
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     padding: 4px;
@@ -906,12 +936,12 @@ html, body {
   }
 
   .control-btn {
-    font-size: 9px;
-    padding: 8px 10px;
+    font-size: 8.5px;
+    padding: 6px 8px;
   }
 
   .settings-drawer {
-    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    bottom: calc(82px + env(safe-area-inset-bottom, 0px));
     width: 94vw;
   }
 
