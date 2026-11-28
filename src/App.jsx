@@ -9,7 +9,7 @@ import HeaderNav from './components/HeaderNav.jsx';
 import StartScreen from './components/StartScreen.jsx';
 import DebugOverlay from './components/DebugOverlay.jsx';
 import { useAudioSynth } from './hooks/useAudioSynth.js';
-import { DEFAULT_FOREGROUND_ASSETS, DEFAULT_BACKGROUND_ASSETS } from './utils/assetLoader.js';
+import { DEFAULT_FOREGROUND_ASSETS, DEFAULT_BACKGROUND_ASSETS, warmImagePoolStaggered } from './utils/assetLoader.js';
 import { SAMPLE_PACK_NAMES } from './utils/sampleLoader.js';
 import { loadCustomPresets, saveCustomPresets, getDefaultPresetName, setDefaultPresetName, downloadJson } from './utils/presetStorage.js';
 import defaultRepoPreset from './presets/default.json';
@@ -19,7 +19,7 @@ const REPO_PRESETS_MAP = Object.fromEntries(
   Object.entries(repoPresetModules).map(([p, m]) => [p.split('/').pop().replace(/\.json$/, ''), m])
 );
 
-const BLEND_MODES = ['normal', 'difference', 'multiply', 'screen', 'overlay'];
+const BLEND_MODES = ['normal', 'difference', 'multiply', 'screen', 'overlay', 'exclusion', 'luminosity', 'color-dodge'];
 
 const randomStartIndex = (arr) => (arr.length > 1 ? Math.floor(Math.random() * arr.length) : 0);
 
@@ -138,14 +138,20 @@ export default function App() {
       window.removeEventListener('click', handler);
       window.removeEventListener('keydown', handler);
       window.removeEventListener('pointerdown', handler);
+      window.removeEventListener('touchstart', handler);
+      window.removeEventListener('touchend', handler);
     };
     window.addEventListener('click', handler);
     window.addEventListener('keydown', handler);
     window.addEventListener('pointerdown', handler);
+    window.addEventListener('touchstart', handler, { passive: true });
+    window.addEventListener('touchend', handler, { passive: true });
     return () => {
       window.removeEventListener('click', handler);
       window.removeEventListener('keydown', handler);
       window.removeEventListener('pointerdown', handler);
+      window.removeEventListener('touchstart', handler);
+      window.removeEventListener('touchend', handler);
     };
   }, [initAudio]);
 
@@ -165,6 +171,13 @@ export default function App() {
         useCORS: true,
         scale: 1,
         logging: false,
+        ignoreElements: (el) =>
+          el.classList?.contains('capture-fab') ||
+          el.classList?.contains('ui-toggle-fab') ||
+          el.classList?.contains('control-panel') ||
+          el.classList?.contains('settings-drawer') ||
+          el.classList?.contains('debug-overlay') ||
+          el.classList?.contains('asset-modal-overlay'),
       });
       const link = document.createElement('a');
       link.download = `netart-captura-${Date.now()}.png`;
@@ -177,8 +190,8 @@ export default function App() {
 
   const bgIndexRef = useRef(bgIndex);
   const upcomingBgRef = useRef(null); // pre-rolled next index, decoded ahead of mount
+  const upcomingBgImgRef = useRef(null); // decode-warmed <img> for that index
   const warmedUrlsRef = useRef(new Set());
-  const fgWarmedRef = useRef(new Set());
   useEffect(() => {
     bgIndexRef.current = bgIndex;
   }, [bgIndex]);
@@ -194,7 +207,9 @@ export default function App() {
 
   // Decode-only warm of a bg URL (never mounted): makes the upcoming switch
   // cheap. Warmed URLs are capped; the browser drops unreferenced bitmaps
-  // under pressure anyway, so this is strictly best-effort.
+  // under pressure anyway, so this is strictly best-effort. Deliberately NOT
+  // routed through SHARED_IMAGE_CACHE — that cache is sized for foreground
+  // stamps, and 1920x1280 backgrounds would blow its budget.
   const warmBgIndex = useCallback((idx) => {
     const url = backgroundImages[idx];
     if (!url || warmedUrlsRef.current.has(url)) return;
@@ -205,6 +220,7 @@ export default function App() {
     const img = new Image();
     if ('decoding' in img) img.decoding = 'async';
     img.src = url;
+    upcomingBgImgRef.current = img;
   }, [backgroundImages]);
 
   // Keep a warmed upcoming index ready at all times
@@ -218,20 +234,14 @@ export default function App() {
     warmBgIndex(up);
   }, [backgroundImages, bgIndex, rollBgIndex, warmBgIndex]);
 
-  // Decode-warm the whole foreground pool (small files) so the first stamp
-  // of each image doesn't hitch on decode mid-draw. Runs on pool change only.
+  // Decode-warm the foreground pool once the experience starts (warming
+  // before the StartScreen click competes with the first background load).
+  // Staggered so a 65-image pool never fires 65 simultaneous decodes on
+  // load (mobile jank / OOM); warmImagePoolStaggered returns its cleanup.
   useEffect(() => {
-    foregroundImages.forEach((url) => {
-      if (!url || fgWarmedRef.current.has(url)) return;
-      fgWarmedRef.current.add(url);
-      const img = new Image();
-      if ('decoding' in img) img.decoding = 'async';
-      img.src = url;
-    });
-    while (fgWarmedRef.current.size > 200) {
-      fgWarmedRef.current.delete(fgWarmedRef.current.values().next().value);
-    }
-  }, [foregroundImages]);
+    if (!started) return;
+    return warmImagePoolStaggered(foregroundImages, 2, 12);
+  }, [started, foregroundImages]);
 
   // Consume the warmed upcoming index (falls back to a fresh roll)
   const advanceBgIndex = useCallback(() => {
@@ -266,7 +276,7 @@ export default function App() {
   const handleForegroundClick = useCallback((e) => {
     if (!fgChangeOnClick) return;
     // ignore clicks on UI
-    if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen')) return;
+    if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen') || e.target.closest('.capture-fab') || e.target.closest('.ui-toggle-fab')) return;
     setFgIndex(prev => {
       if (foregroundImages.length <= 1) return prev;
       let next;
@@ -451,14 +461,15 @@ export default function App() {
         p.stampSize = 600;
         migrated = true;
       }
-      if (p.opacity !== undefined && p.opacity !== 1) {
+      if (p.opacity !== undefined && (p.opacity <= 0 || p.opacity > 1)) {
         p.opacity = 1;
         migrated = true;
       }
-      // engine exclusivity (one or the other, never both): delay is only
-      // used as tiebreak for ambiguous customs; repo presets carry an
-      // explicit per-preset choice
-      if ((p.synthEnabled === undefined && p.samplerEnabled === undefined) || (p.synthEnabled && p.samplerEnabled)) {
+      // engine exclusivity: only fill in presets that declare neither voice.
+      // Both true is a supported parallel setup and must not be rewritten.
+      // Delay is only used as tiebreak for ambiguous customs; repo presets
+      // carry an explicit per-preset choice.
+      if (p.synthEnabled === undefined && p.samplerEnabled === undefined) {
         if (p.delayEnabled) {
           p.synthEnabled = true;
           p.samplerEnabled = false;
@@ -793,7 +804,7 @@ export default function App() {
         onClose={() => setHelpOpen(false)}
       />
       {!started && <StartScreen onStart={handleStart} />}
-      {captureButtonVisible && (
+      {captureButtonVisible && !uiVisible && (
         <button
           className="capture-fab"
           onClick={handleSnapshot}
@@ -801,6 +812,16 @@ export default function App() {
           title="Captura (S) — O to hide"
         >
           <span className="capture-fab-inner" />
+        </button>
+      )}
+      {started && !uiVisible && (
+        <button
+          className="ui-toggle-fab"
+          onClick={handleToggleUI}
+          aria-label="Show controls"
+          title="Show controls (H)"
+        >
+          MENU
         </button>
       )}
     </div>

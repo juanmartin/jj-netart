@@ -5,7 +5,7 @@ const BLEND_MODES = ['normal', 'difference', 'multiply', 'screen', 'overlay', 'e
 const PRESETS = {
   dense: { spacing: 10, stampSize: 80, rotation: 25, scaleJitter: 0.5, opacity: 0.85, decay: 0 },
   sparse: { spacing: 120, stampSize: 200, rotation: 5, scaleJitter: 0.1, opacity: 0.95, decay: 0 },
-  chaos: { spacing: 5, stampSize: 60, rotation: 180, scaleJitter: 0.8, opacity: 0.7, decay: 3000 },
+  chaos: { spacing: 5, stampSize: 60, rotation: 180, scaleJitter: 0.8, opacity: 0.7, decay: 2500 },
   ghost: { spacing: 30, stampSize: 150, rotation: 10, scaleJitter: 0.2, opacity: 0.3, decay: 1500 },
   film: { spacing: 50, stampSize: 140, rotation: 0, scaleJitter: 0, opacity: 1, decay: 0 },
   trail: { spacing: 1, stampSize: 90, rotation: 0, scaleJitter: 0, opacity: 1, decay: 0 },

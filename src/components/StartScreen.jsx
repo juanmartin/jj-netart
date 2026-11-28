@@ -24,6 +24,7 @@ export default function StartScreen({ onStart }) {
       ref={ref}
       className="start-screen"
       onClick={onStart}
+      onTouchEnd={(e) => { e.preventDefault(); onStart(); }}
       onKeyDown={onKeyDown}
       role="button"
       tabIndex={0}

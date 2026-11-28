@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 
 export default function AssetManagerModal({
   visible,
@@ -10,6 +10,7 @@ export default function AssetManagerModal({
 }) {
   const [dragOver, setDragOver] = useState(false);
   const [targetPool, setTargetPool] = useState('foreground');
+  const fileInputRef = useRef(null);
 
   const handleDragOver = useCallback((e) => {
     e.preventDefault();
@@ -23,12 +24,8 @@ export default function AssetManagerModal({
     setDragOver(false);
   }, []);
 
-  const handleDrop = useCallback((e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragOver(false);
-
-    const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
+  const addFiles = useCallback((fileList) => {
+    const files = Array.from(fileList || []).filter(f => f.type.startsWith('image/'));
     if (files.length === 0) return;
 
     const promises = files.map(file => new Promise((resolve) => {
@@ -46,9 +43,25 @@ export default function AssetManagerModal({
     });
   }, [targetPool, onAddForeground, onAddBackground]);
 
+  const handleDrop = useCallback((e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOver(false);
+    addFiles(e.dataTransfer?.files);
+  }, [addFiles]);
+
+  const handleFileChange = useCallback((e) => {
+    addFiles(e.target.files);
+    e.target.value = '';
+  }, [addFiles]);
+
   const handleOverlayClick = useCallback((e) => {
     if (e.target === e.currentTarget) onClose();
   }, [onClose]);
+
+  // Never mount the grids while hidden: 114 thumbnails decoded on page load
+  // is ~400MB of bitmaps on mobile.
+  if (!visible) return null;
 
   return (
     <div
@@ -81,11 +94,28 @@ export default function AssetManagerModal({
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
+          onClick={() => fileInputRef.current?.click()}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              fileInputRef.current?.click();
+            }
+          }}
         >
           <span className="drop-zone-text">
-            {dragOver ? 'RELEASE TO ADD' : 'DROP IMAGES HERE'}
+            {dragOver ? 'RELEASE TO ADD' : 'TAP OR DROP IMAGES HERE'}
           </span>
         </div>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          style={{ display: 'none' }}
+          onChange={handleFileChange}
+        />
 
         <div className="asset-section-title">
           FOREGROUND ({foregroundImages.length})
@@ -93,7 +123,7 @@ export default function AssetManagerModal({
         <div className="asset-grid">
           {foregroundImages.map((src, i) => (
             <div className="asset-thumb" key={`fg-${i}`}>
-              <img src={src} alt="" />
+              <img src={src} alt="" loading="lazy" decoding="async" />
             </div>
           ))}
         </div>
@@ -104,7 +134,7 @@ export default function AssetManagerModal({
         <div className="asset-grid">
           {backgroundImages.map((src, i) => (
             <div className="asset-thumb" key={`bg-${i}`}>
-              <img src={src} alt="" />
+              <img src={src} alt="" loading="lazy" decoding="async" />
             </div>
           ))}
         </div>

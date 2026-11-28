@@ -1,8 +1,33 @@
-import React, { useState, useRef, useCallback, useEffect } from 'react';
+import React, { useRef, useCallback, useEffect } from 'react';
+import { getOrLoadImage, getReadyImage } from '../utils/assetLoader.js';
 
-// Hard ceiling for DOM stamps regardless of the Cap setting —
-// anything above is baked to canvas (or dropped when fading).
+// Module-level so it survives remounts: CLEAR bumps `key={clearKey}` on
+// NetArtCanvas, which must not replay the intro demo sweep.
+let introDemoDone = false;
+
+// Hard ceiling for live stamps regardless of the Cap setting — anything above
+// is baked to the persistent canvas layer (or dropped when fading).
 const HARD_CAP = 400;
+// Budget phones stay at 60fps with a smaller live set; decayed stamps are
+// redrawn every frame, so the mobile cap is deliberately tighter.
+const MOBILE_ACTIVE_CAP = 180;
+const MOBILE_WIDTH = 768;
+
+const compositeMap = {
+  normal: 'source-over',
+  multiply: 'multiply',
+  screen: 'screen',
+  overlay: 'overlay',
+  difference: 'difference',
+  exclusion: 'exclusion',
+  luminosity: 'luminosity',
+  'color-dodge': 'color-dodge',
+};
+
+// DPR capped below devicePixelRatio: full 3x on phones triples fill-rate for
+// no visible gain at stamp sizes like these.
+const getDpr = () =>
+  Math.min(window.devicePixelRatio || 1, window.innerWidth <= 900 ? 1.5 : 2);
 
 export default function NetArtCanvas({
   images,
@@ -19,235 +44,381 @@ export default function NetArtCanvas({
   statsRef = null,
   started = true
 }) {
-  const [stamps, setStamps] = useState([]);
+  // Latest props for the long-lived callbacks/rAF loop. Keeping settings in a
+  // ref means no callback identity ever changes when a slider moves, so the
+  // intro demo and native listeners are never torn down mid-sweep.
+  const propsRef = useRef(null);
+  propsRef.current = {
+    images,
+    stampSize,
+    spacing,
+    rotation,
+    scaleJitter,
+    blendMode,
+    opacity,
+    decay,
+    maxStamps,
+    onStamp,
+    onPadMove,
+    statsRef,
+  };
+
+  const containerRef = useRef(null);
+  const bakeCanvasRef = useRef(null);
+  const activeCanvasRef = useRef(null);
+  const bakeCtxRef = useRef(null);
+  const activeCtxRef = useRef(null);
+  const sizeRef = useRef({ w: 0, h: 0, dpr: 1 });
+
+  // Live stamps live in a plain array ref — NOT React state. Pointer moves
+  // must never trigger a React render; the rAF loop below owns all painting.
+  const activeStampsRef = useRef([]);
+  const rafRef = useRef(null);
+
   const lastPosRef = useRef({ x: -999, y: -999 });
   const imgIndexRef = useRef(0);
   const stampIdRef = useRef(0);
-  const containerRef = useRef(null);
   const cumulativeRotationRef = useRef(0);
-  const bakeCanvasRef = useRef(null);
-  const bakeCtxRef = useRef(null);
-  const imageCacheRef = useRef(new Map());
-  const demoCancelledRef = useRef(false);
-  const demoDoneRef = useRef(false);
 
-  // Setup bake canvas (persistent low-weight layer for unlimited draw)
-  useEffect(() => {
-    const canvas = bakeCanvasRef.current;
-    if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    const rect = canvas.getBoundingClientRect();
-    // Use viewport size if container not yet measured
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    canvas.width = w * dpr;
-    canvas.height = h * dpr;
-    canvas.style.width = w + 'px';
-    canvas.style.height = h + 'px';
-    const ctx = canvas.getContext('2d');
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    bakeCtxRef.current = ctx;
-    // Fresh mount (incl. clearKey remount on CLEAR): reset debug counters
-    if (statsRef) {
-      statsRef.current.domStamps = 0;
-      statsRef.current.bakedTotal = 0;
+  const demoCancelledRef = useRef(false);
+  // Tracks whether this component instance is still mounted so async image
+  // callbacks from a previous instance can't paint into a stale canvas.
+  const mountedRef = useRef(true);
+
+  // Draw one stamp onto any 2D context. Returns false when the image is not
+  // drawable yet — the onReady callback re-schedules a render for that case.
+  const drawStampOnCtx = useCallback((ctx, stamp, alphaOverride) => {
+    if (!ctx) return false;
+    // Fast path: a plain Map read with zero mutation. The old path touched the
+    // cache (delete + re-insert LRU) up to 180 times per frame. Only register a
+    // wake-up callback while the image is still decoding — registering on
+    // every frame would keep an idle collage at 60fps forever.
+    const img = getReadyImage(stamp.imageUrl);
+    if (!img) {
+      getOrLoadImage(stamp.imageUrl, wakeRender);
+      return false;
     }
 
-    const handleResize = () => {
-      const nw = window.innerWidth;
-      const nh = window.innerHeight;
-      const ndpr = window.devicePixelRatio || 1;
-      // Preserve existing bitmap by copying to temp
-      const temp = document.createElement('canvas');
-      temp.width = canvas.width;
-      temp.height = canvas.height;
-      const tCtx = temp.getContext('2d');
-      tCtx.drawImage(canvas, 0, 0);
-      canvas.width = nw * ndpr;
-      canvas.height = nh * ndpr;
-      canvas.style.width = nw + 'px';
-      canvas.style.height = nh + 'px';
-      ctx.setTransform(ndpr, 0, 0, ndpr, 0, 0);
-      // Redraw old content scaled (best effort)
-      ctx.drawImage(temp, 0, 0, temp.width / (window.devicePixelRatio || 1), temp.height / (window.devicePixelRatio || 1));
-    };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    const { blendMode: canvasBlendMode, stampSize: defaultSize } = propsRef.current;
+
+    ctx.save();
+    try {
+      ctx.globalAlpha = alphaOverride !== undefined ? alphaOverride : stamp.opacity;
+      // The canvas element itself carries `mix-blend-mode: blendMode`, so the
+      // GPU compositor blends the whole layer against the background. Blending
+      // again inside the canvas would double-apply it: use source-over for
+      // stamps that share the canvas mode (or paint the same either way).
+      if (
+        stamp.blendMode === canvasBlendMode ||
+        stamp.blendMode === 'normal' ||
+        stamp.blendMode === 'luminosity'
+      ) {
+        ctx.globalCompositeOperation = 'source-over';
+      } else {
+        ctx.globalCompositeOperation = compositeMap[stamp.blendMode] || 'source-over';
+      }
+
+      const size = stamp.size ?? defaultSize;
+      ctx.translate(stamp.x, stamp.y);
+      ctx.rotate((stamp.rotation * Math.PI) / 180);
+      ctx.scale(stamp.scale, stamp.scale);
+
+      // object-fit: contain inside a size x size box
+      const iw = img.naturalWidth || size;
+      const ih = img.naturalHeight || size;
+      const fit = Math.min(size / iw, size / ih);
+      const w = iw * fit;
+      const h = ih * fit;
+      ctx.drawImage(img, -w / 2, -h / 2, w, h);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      ctx.restore();
+    }
   }, []);
 
-  const getCachedImage = useCallback((url) => {
-    const cache = imageCacheRef.current;
-    if (cache.has(url)) return cache.get(url);
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.src = url;
-    cache.set(url, img);
-    return img;
+  const renderFrame = useCallback(() => {
+    rafRef.current = null;
+    if (!mountedRef.current) return;
+    const { decay: currentDecay, statsRef: stats } = propsRef.current;
+    const now = performance.now();
+    const list = activeStampsRef.current;
+
+    if (currentDecay > 0) {
+      // Filter in place (no allocations per frame)
+      let write = 0;
+      for (let read = 0; read < list.length; read += 1) {
+        if (now - list[read].createdAt < currentDecay) {
+          list[write] = list[read];
+          write += 1;
+        }
+      }
+      list.length = write;
+    }
+
+    if (stats) stats.current.domStamps = list.length;
+
+    const ctx = activeCtxRef.current;
+    const { w, h } = sizeRef.current;
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+
+    for (let i = 0; i < list.length; i += 1) {
+      const stamp = list[i];
+      let alpha = stamp.opacity;
+      if (currentDecay > 0) {
+        // Matches the CSS `ease-in` decay: opacity -> 0 as p -> 1
+        const p = Math.max(0, Math.min(1, (now - stamp.createdAt) / currentDecay));
+        alpha = stamp.opacity * (1 - p * Math.sqrt(p));
+      }
+      drawStampOnCtx(ctx, stamp, alpha);
+    }
+
+    // Only keep animating while something is actually fading. Idle = no rAF,
+    // so a static collage costs 0% CPU/GPU. The rafRef guard matters: a
+    // just-decoded image can schedule a frame from inside the draw loop above;
+    // without it two chains would run in parallel.
+    if (currentDecay > 0 && list.length > 0 && rafRef.current == null) {
+      rafRef.current = requestAnimationFrame(renderFrame);
+    }
   }, []);
 
+  const scheduleRender = useCallback(() => {
+    if (!mountedRef.current) return;
+    if (rafRef.current != null) return;
+    rafRef.current = requestAnimationFrame(renderFrame);
+  }, []);
+
+  // Stable callback identity so the shared image cache can dedupe it: a
+  // per-frame render loop would otherwise register a new wake-up per frame.
+  const wakeRender = useCallback(() => {
+    if (!mountedRef.current) return;
+    scheduleRender();
+  }, []);
+
+  // Bake stamps permanently onto the persistent layer (cap 0 / overflow).
   const bakeStamps = useCallback((stampsToBake) => {
     const ctx = bakeCtxRef.current;
-    const canvas = bakeCanvasRef.current;
-    if (!ctx || !canvas || stampsToBake.length === 0) return;
-    if (statsRef) {
-      statsRef.current.bakedTotal = (statsRef.current.bakedTotal || 0) + stampsToBake.length;
-    }
+    if (!ctx || !stampsToBake || stampsToBake.length === 0) return;
+    const { statsRef: stats } = propsRef.current;
+
     stampsToBake.forEach((stamp) => {
-      const img = getCachedImage(stamp.imageUrl);
-      const draw = () => {
-        if (!img.naturalWidth) return;
-        ctx.save();
-        ctx.globalAlpha = stamp.opacity;
-        // Map blendMode to canvas composite
-        const compositeMap = {
-          normal: 'source-over',
-          multiply: 'multiply',
-          screen: 'screen',
-          overlay: 'overlay',
-          difference: 'difference',
-          exclusion: 'exclusion',
-          luminosity: 'luminosity',
-          'color-dodge': 'color-dodge',
-        };
-        ctx.globalCompositeOperation = compositeMap[stamp.blendMode] || 'source-over';
-        ctx.translate(stamp.x, stamp.y);
-        ctx.rotate((stamp.rotation * Math.PI) / 180);
-        ctx.scale(stamp.scale, stamp.scale);
-        const size = stamp.size ?? stampSize;
-        // Draw centered
-        const drawW = size;
-        const drawH = size;
-        // Keep aspect ratio: draw with contain logic - use image natural ratio
-        // We draw as square contain (object-fit: contain) so compute scaled size
-        const iw = img.naturalWidth || drawW;
-        const ih = img.naturalHeight || drawH;
-        const scale = Math.min(drawW / iw, drawH / ih);
-        const w = iw * scale;
-        const h = ih * scale;
-        ctx.drawImage(img, -w / 2, -h / 2, w, h);
-        ctx.restore();
-      };
-      if (img.complete && img.naturalWidth) {
-        draw();
-      } else {
-        img.onload = draw;
-        img.onerror = () => {};
+      if (drawStampOnCtx(ctx, stamp, stamp.opacity)) {
+        if (stats) stats.current.bakedTotal = (stats.current.bakedTotal || 0) + 1;
+        return;
       }
+      // Image still decoding: bake it the moment it is drawable.
+      getOrLoadImage(stamp.imageUrl, () => {
+        if (!mountedRef.current) return;
+        if (drawStampOnCtx(ctx, stamp, stamp.opacity) && stats) {
+          stats.current.bakedTotal = (stats.current.bakedTotal || 0) + 1;
+        }
+      });
     });
-  }, [stampSize, getCachedImage]);
-
-  // Decay: schedule removal (does not bake, just removes)
-  useEffect(() => {
-    if (decay <= 0) return;
-    const interval = setInterval(() => {
-      const now = Date.now();
-      setStamps(prev => prev.filter(s => now - s.createdAt < decay));
-    }, Math.max(decay / 4, 100));
-    return () => clearInterval(interval);
-  }, [decay]);
-
-  // Report live DOM stamp count for the debug overlay (ref write, no re-render)
-  useEffect(() => {
-    if (statsRef) statsRef.current.domStamps = stamps.length;
-  }, [stamps, statsRef]);
-
-  // Collage only — no follower/scatter modes.
+  }, []);
 
   const createStamp = useCallback((x, y) => {
-    if (!images || images.length === 0) return;
+    const {
+      images: imgs,
+      rotation: currentRotation,
+      scaleJitter: currentScaleJitter,
+      opacity: currentOpacity,
+      blendMode: currentBlendMode,
+      stampSize: currentStampSize,
+      decay: currentDecay,
+      maxStamps: currentMaxStamps,
+      onStamp: onStampCb,
+      statsRef: stats,
+    } = propsRef.current;
+    if (!imgs || imgs.length === 0) return;
 
-    let idx;
-    if (images.length === 1) idx = 0;
-    else {
+    let idx = 0;
+    if (imgs.length > 1) {
       do {
-        idx = Math.floor(Math.random() * images.length);
-      } while (idx === imgIndexRef.current && images.length > 1);
+        idx = Math.floor(Math.random() * imgs.length);
+      } while (idx === imgIndexRef.current && imgs.length > 1);
       imgIndexRef.current = idx;
     }
-    const imgUrl = images[idx];
+    const imageUrl = imgs[idx];
 
-    const step = rotation * 0.08;
-    cumulativeRotationRef.current = (cumulativeRotationRef.current + step) % 360;
+    cumulativeRotationRef.current =
+      (cumulativeRotationRef.current + currentRotation * 0.08) % 360;
     const stampRotation = cumulativeRotationRef.current;
-    const scale = scaleJitter === 0 ? 1 : 1 + (Math.random() * 2 - 1) * scaleJitter;
+    const scale =
+      currentScaleJitter === 0
+        ? 1
+        : 1 + (Math.random() * 2 - 1) * currentScaleJitter;
     const id = stampIdRef.current++;
 
     const newStamp = {
       id,
       x,
       y,
-      imageUrl: imgUrl,
+      imageUrl,
       rotation: stampRotation,
       scale,
-      opacity,
-      blendMode,
-      size: stampSize,
-      createdAt: Date.now()
+      opacity: currentOpacity,
+      blendMode: currentBlendMode,
+      size: currentStampSize,
+      createdAt: performance.now(),
     };
 
-    // Cap 0 = unlimited: pure canvas (no DOM) when decay is off for glitch-free dense trails
-    if (maxStamps === 0 && decay <= 0) {
+    // Warm the image immediately so it is decoded by draw time.
+    getOrLoadImage(imageUrl, wakeRender);
+
+    // Cap 0 + no decay = pure canvas, unbounded (bake every stamp).
+    if (currentMaxStamps === 0 && currentDecay <= 0) {
       bakeStamps([newStamp]);
-      if (onStamp) onStamp(id);
+      if (onStampCb) onStampCb(id);
       return;
     }
 
-    setStamps(prev => {
-      const next = [...prev, newStamp];
-      const cap = maxStamps > 0 ? Math.min(maxStamps, HARD_CAP) : HARD_CAP;
-      if (next.length > cap) {
-        const excess = next.length - cap;
-        const toBake = next.slice(0, excess);
-        if (decay <= 0) {
-          bakeStamps(toBake);
-        }
-        return next.slice(excess);
-      }
-      return next;
-    });
+    const cap = currentMaxStamps > 0 ? Math.min(currentMaxStamps, HARD_CAP) : HARD_CAP;
+    const effectiveCap =
+      window.innerWidth <= MOBILE_WIDTH ? Math.min(cap, MOBILE_ACTIVE_CAP) : cap;
 
-    if (onStamp) onStamp(id);
-  }, [images, rotation, scaleJitter, opacity, blendMode, stampSize, onStamp, decay, maxStamps, bakeStamps]);
+    const list = activeStampsRef.current;
+    list.push(newStamp);
+    if (list.length > effectiveCap) {
+      const excess = list.length - effectiveCap;
+      const removed = list.splice(0, excess);
+      // Overflow with decay off is permanent: bake it instead of dropping it.
+      if (currentDecay <= 0) bakeStamps(removed);
+    }
+
+    if (stats) stats.current.domStamps = list.length;
+    scheduleRender();
+    if (onStampCb) onStampCb(id);
+  }, []);
 
   const handleMove = useCallback((clientX, clientY) => {
-    if (onPadMove) onPadMove(clientX, clientY);
+    const { onPadMove: onPadMoveCb, spacing: currentSpacing } = propsRef.current;
+    if (onPadMoveCb) onPadMoveCb(clientX, clientY);
 
     const dx = clientX - lastPosRef.current.x;
     const dy = clientY - lastPosRef.current.y;
-    const dist = Math.sqrt(dx * dx + dy * dy);
-
-    if (dist >= spacing) {
+    if (Math.sqrt(dx * dx + dy * dy) >= currentSpacing) {
       lastPosRef.current = { x: clientX, y: clientY };
       createStamp(clientX, clientY);
     }
-  }, [spacing, createStamp, onPadMove]);
+  }, []);
 
   const onMouseMove = useCallback((e) => {
     demoCancelledRef.current = true;
     handleMove(e.clientX, e.clientY);
-  }, [handleMove]);
+  }, []);
 
-  const onTouchMove = useCallback((e) => {
-    if (e.touches.length > 0) {
+  // Size both layers (DPR-capped) and preserve the baked bitmap on resize.
+  useEffect(() => {
+    const sizeCanvases = () => {
+      const bakeCanvas = bakeCanvasRef.current;
+      const activeCanvas = activeCanvasRef.current;
+      if (!bakeCanvas || !activeCanvas) return;
+
+      const nw = window.innerWidth || 1200;
+      const nh = window.innerHeight || 800;
+      const ndpr = getDpr();
+      const prev = sizeRef.current;
+      if (nw === prev.w && nh === prev.h && ndpr === prev.dpr) return;
+
+      // Copy the baked bitmap before resizing (setting width clears it).
+      let temp = null;
+      if (bakeCanvas.width > 0 && bakeCanvas.height > 0) {
+        temp = document.createElement('canvas');
+        temp.width = bakeCanvas.width;
+        temp.height = bakeCanvas.height;
+        temp.getContext('2d').drawImage(bakeCanvas, 0, 0);
+      }
+
+      [bakeCanvas, activeCanvas].forEach((canvas) => {
+        canvas.width = Math.max(1, Math.round(nw * ndpr));
+        canvas.height = Math.max(1, Math.round(nh * ndpr));
+      });
+
+      const bakeCtx = bakeCanvas.getContext('2d');
+      bakeCtx.setTransform(ndpr, 0, 0, ndpr, 0, 0);
+      bakeCtxRef.current = bakeCtx;
+
+      const activeCtx = activeCanvas.getContext('2d');
+      activeCtx.setTransform(ndpr, 0, 0, ndpr, 0, 0);
+      activeCtxRef.current = activeCtx;
+
+      sizeRef.current = { w: nw, h: nh, dpr: ndpr };
+
+      if (temp) {
+        try {
+          bakeCtx.drawImage(temp, 0, 0, prev.w || nw, prev.h || nh);
+        } catch {}
+      }
+
+      scheduleRender();
+    };
+
+    sizeCanvases();
+    window.addEventListener('resize', sizeCanvases);
+    return () => window.removeEventListener('resize', sizeCanvases);
+  }, [scheduleRender]);
+
+  // Fresh mount (incl. clearKey remount on CLEAR): reset debug counters.
+  useEffect(() => {
+    if (!propsRef.current.statsRef) return;
+    propsRef.current.statsRef.current.domStamps = 0;
+    propsRef.current.statsRef.current.bakedTotal = 0;
+  }, []);
+
+  // Decay is time-based in the rAF loop; a change just kicks off a frame.
+  useEffect(() => {
+    scheduleRender();
+  }, [decay, scheduleRender]);
+
+  // Touch input: native listeners so preventDefault actually stops the page
+  // bounce/scroll on iOS (React's passive touchmove can't).
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const handleTouchStart = (e) => {
+      if (e.touches.length === 0) return;
+      demoCancelledRef.current = true;
+      const t = e.touches[0];
+      lastPosRef.current = { x: t.clientX, y: t.clientY };
+      const onPadMoveCb = propsRef.current.onPadMove;
+      if (onPadMoveCb) onPadMoveCb(t.clientX, t.clientY);
+      createStamp(t.clientX, t.clientY);
+    };
+
+    const handleTouchMove = (e) => {
+      if (e.touches.length === 0) return;
       e.preventDefault();
       demoCancelledRef.current = true;
-      handleMove(e.touches[0].clientX, e.touches[0].clientY);
-    }
-  }, [handleMove]);
+      const t = e.touches[0];
+      handleMove(t.clientX, t.clientY);
+    };
+
+    el.addEventListener('touchstart', handleTouchStart, { passive: false });
+    el.addEventListener('touchmove', handleTouchMove, { passive: false });
+    return () => {
+      el.removeEventListener('touchstart', handleTouchStart);
+      el.removeEventListener('touchmove', handleTouchMove);
+    };
+  }, [createStamp, handleMove]);
 
   // Intro demo: paint a short sweep once the experience starts, so visitors
   // see they can paint. Runs once, cancels on first real pointer input.
   // Silent until audio unlocks (autoplay policy needs a real gesture) — pad
   // moves still fire, so sound works the moment the user takes over.
   useEffect(() => {
-    if (!started || demoDoneRef.current || !images || images.length === 0) return;
-    demoDoneRef.current = true;
+    if (!started || introDemoDone || !images || images.length === 0) return;
     const w = window.innerWidth || 1200;
     const h = window.innerHeight || 800;
     const dur = 1800;
     let raf = 0;
-    // Slight delay so the default preset applies before the demo paints
+    // Slight delay so the default preset applies before the demo paints.
+    // The one-shot flag is set when the sweep actually begins (not here), so
+    // StrictMode's mount/cleanup/mount in dev still plays it exactly once.
     const startId = setTimeout(() => {
+      introDemoDone = true;
       const t0 = performance.now();
       const tick = (t) => {
         const p = Math.min(1, (t - t0) / dur);
@@ -265,54 +436,34 @@ export default function NetArtCanvas({
     };
   }, [started, images, handleMove]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (rafRef.current != null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, []);
+
+  const canvasStyle = {
+    position: 'absolute',
+    inset: 0,
+    width: '100%',
+    height: '100%',
+    pointerEvents: 'none',
+  };
+
   return (
     <div
       ref={containerRef}
       className="canvas-layer"
+      style={{ mixBlendMode: blendMode }}
       onMouseMove={onMouseMove}
-      onTouchMove={onTouchMove}
     >
-      <canvas
-        ref={bakeCanvasRef}
-        className="bake-canvas"
-        style={{
-          position: 'absolute',
-          inset: 0,
-          width: '100%',
-          height: '100%',
-          pointerEvents: 'none',
-        }}
-      />
-      {stamps.map((stamp) => {
-        const transformValue = `translate(-50%, -50%) rotate(${stamp.rotation}deg) scale(${stamp.scale})`;
-        return (
-          <div
-            key={stamp.id}
-            className="stamp"
-            style={{
-              left: stamp.x,
-              top: stamp.y,
-              '--stamp-transform': `translate(-50%, -50%) rotate(${stamp.rotation}deg)`,
-              '--stamp-opacity': stamp.opacity,
-              transform: transformValue,
-              mixBlendMode: stamp.blendMode || blendMode,
-              opacity: stamp.opacity,
-              animationDelay: '0s',
-              ...(decay > 0 ? {
-                animation: `stampDecay ${decay}ms ease-in forwards`,
-                animationDelay: `0s`
-              } : {})
-            }}
-          >
-            <img
-              src={stamp.imageUrl}
-              alt=""
-              style={{ width: stamp.size ?? stampSize, height: stamp.size ?? stampSize }}
-              draggable={false}
-            />
-          </div>
-        );
-      })}
+      <canvas ref={bakeCanvasRef} className="bake-canvas" style={canvasStyle} />
+      <canvas ref={activeCanvasRef} className="active-canvas" style={canvasStyle} />
     </div>
   );
 }

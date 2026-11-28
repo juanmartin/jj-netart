@@ -66,11 +66,18 @@ export default function BackgroundLayer({ images, currentIndex, filter, kenburns
             className={`bg-image${active ? ' active' : ''}${kenburns ? ' kenburns' : ''}`}
             style={style}
           >
-            <img src={src} alt="" crossOrigin="anonymous" draggable={false} loading="lazy" decoding="async" width="1920" height="1280" />
+            <img
+              src={src}
+              alt=""
+              draggable={false}
+              decoding="async"
+              fetchpriority={active ? 'high' : 'auto'}
+              onError={(e) => { e.currentTarget.style.opacity = '0'; }}
+            />
           </div>
         );
       })}
-      <div className="bg-noise-overlay" style={{ opacity: noiseOpacity }} />
+      {noiseOpacity > 0 && <div className="bg-noise-overlay" style={{ opacity: noiseOpacity }} />}
     </div>
   );
 }

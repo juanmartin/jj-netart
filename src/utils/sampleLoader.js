@@ -10,6 +10,11 @@ const sampleModules = import.meta.glob(
   { eager: true, query: '?url', import: 'default' }
 );
 
+// Dev serves public files from the root, so the glob-derived `/public/...`
+// prefix must be stripped to get the canonical `/assets/...` URL.
+const normalizePublicUrl = (u) =>
+  typeof u === 'string' && u.startsWith('/public/') ? u.slice('/public'.length) : u;
+
 // Group resolved URLs by pack (folder) name, sorted for stable sequence order.
 export const SAMPLE_PACKS = {};
 Object.entries(sampleModules).forEach(([path, url]) => {
@@ -17,7 +22,7 @@ Object.entries(sampleModules).forEach(([path, url]) => {
   const idx = parts.lastIndexOf('samples');
   const pack = idx >= 0 && parts[idx + 1] ? parts[idx + 1] : 'DEFAULT';
   if (!SAMPLE_PACKS[pack]) SAMPLE_PACKS[pack] = [];
-  SAMPLE_PACKS[pack].push(url);
+  SAMPLE_PACKS[pack].push(normalizePublicUrl(url));
 });
 Object.keys(SAMPLE_PACKS).forEach((pack) => {
   SAMPLE_PACKS[pack].sort((a, b) =>
