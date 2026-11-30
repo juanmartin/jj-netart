@@ -7,7 +7,7 @@ export default defineConfig({
     port: 3000,
     host: true,
     cors: true,
-    allowedHosts: ['jm2.tail59251.ts.net']
+    allowedHosts: true
   },
   build: {
     copyPublicDir: false,

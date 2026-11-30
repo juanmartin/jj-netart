@@ -10,8 +10,7 @@ let introDemoDone = false;
 const HARD_CAP = 400;
 // Budget phones stay at 60fps with a smaller live set; decayed stamps are
 // redrawn every frame, so the mobile cap is deliberately tighter.
-const MOBILE_ACTIVE_CAP = 180;
-const MOBILE_WIDTH = 768;
+const MOBILE_ACTIVE_CAP = 120;
 
 const compositeMap = {
   normal: 'source-over',
@@ -24,10 +23,13 @@ const compositeMap = {
   'color-dodge': 'color-dodge',
 };
 
-// DPR capped below devicePixelRatio: full 3x on phones triples fill-rate for
-// no visible gain at stamp sizes like these.
-const getDpr = () =>
-  Math.min(window.devicePixelRatio || 1, window.innerWidth <= 900 ? 1.5 : 2);
+// DPR capped below devicePixelRatio: full 2x-3x on phones triples fill-rate
+// and forces costly mix-blend-mode readback at Retina resolution every frame.
+const getDpr = () => {
+  const shortSide = Math.min(window.innerWidth || 1200, window.innerHeight || 800);
+  if (shortSide < 768) return 1;
+  return Math.min(window.devicePixelRatio || 1, 1.5);
+};
 
 // Auto-scale stamp size & spacing on compact mobile viewports (short side < 768px)
 // so presets designed on desktop (310px–600px stamps) don't swallow the entire
@@ -120,10 +122,12 @@ export default function NetArtCanvas({
     ctx.save();
     try {
       ctx.globalAlpha = alphaOverride !== undefined ? alphaOverride : stamp.opacity;
-      // The canvas element itself carries `mix-blend-mode: blendMode`, so the
-      // GPU compositor blends the whole layer against the background. Blending
-      // again inside the canvas would double-apply it: use source-over for
-      // stamps that share the canvas mode (or paint the same either way).
+      // Each canvas element carries `mix-blend-mode: blendMode`, so the GPU
+      // compositor blends the canvas layer against the background. Inside the
+      // 2D canvas, separable blend modes like 'luminosity' must use hardware
+      // 'source-over' (non-separable HSL canvas compositing falls back to CPU
+      // software readback and tanks FPS, and two stamps sharing the same
+      // background hue have identical result under source-over anyway).
       if (
         stamp.blendMode === canvasBlendMode ||
         stamp.blendMode === 'normal' ||
@@ -294,7 +298,7 @@ export default function NetArtCanvas({
 
     const cap = currentMaxStamps > 0 ? Math.min(currentMaxStamps, HARD_CAP) : HARD_CAP;
     const effectiveCap =
-      window.innerWidth <= MOBILE_WIDTH ? Math.min(cap, MOBILE_ACTIVE_CAP) : cap;
+      shapeScale < 1 ? Math.min(cap, MOBILE_ACTIVE_CAP) : cap;
 
     const list = activeStampsRef.current;
     list.push(newStamp);
@@ -399,7 +403,10 @@ export default function NetArtCanvas({
     propsRef.current.statsRef.current.bakedTotal = 0;
   }, []);
 
-  // Decay is time-based in the rAF loop; a change just kicks off a frame.
+  // Re-render when blendMode changes so live stamps reflect the new blend context
+  useEffect(() => {
+    scheduleRender();
+  }, [blendMode, scheduleRender]);
   useEffect(() => {
     scheduleRender();
   }, [decay, scheduleRender]);
@@ -489,17 +496,24 @@ export default function NetArtCanvas({
     width: '100%',
     height: '100%',
     pointerEvents: 'none',
+    mixBlendMode: blendMode,
   };
 
   return (
     <div
       ref={containerRef}
       className="canvas-layer"
-      style={{ mixBlendMode: blendMode }}
       onMouseMove={onMouseMove}
       onMouseDown={onMouseDown}
     >
-      <canvas ref={bakeCanvasRef} className="bake-canvas" style={canvasStyle} />
+      <canvas
+        ref={bakeCanvasRef}
+        className="bake-canvas"
+        style={{
+          ...canvasStyle,
+          display: decay <= 0 ? 'block' : 'none',
+        }}
+      />
       <canvas ref={activeCanvasRef} className="active-canvas" style={canvasStyle} />
     </div>
   );
