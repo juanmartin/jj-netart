@@ -379,7 +379,9 @@ export function useAudioSynth(config = {}) {
         if (i >= 0) activeVoicesRef.current.splice(i, 1);
         reportAudioStats();
       };
-      src.start(t, 0, dur + 0.1);
+      // Play the whole buffer. start()'s third argument counts BUFFER seconds, not
+      // output seconds: passing `dur` there cut every chop short when rate > 1.
+      src.start(t);
     } catch {
       // Audio playback quiet fallback
     }
