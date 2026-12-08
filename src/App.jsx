@@ -283,7 +283,7 @@ export default function App() {
     // The press that dismissed the chrome must not also swap the image.
     if (performance.now() - uiDismissedAtRef.current < 500) return;
     // ignore clicks on UI
-    if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen') || e.target.closest('.capture-fab') || e.target.closest('.ui-toggle-fab')) return;
+    if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen') || e.target.closest('.capture-fab')) return;
     setFgIndex(prev => {
       if (foregroundImages.length <= 1) return prev;
       let next;
@@ -828,16 +828,6 @@ export default function App() {
           title="Captura (S) — O to hide"
         >
           <span className="capture-fab-inner" />
-        </button>
-      )}
-      {started && !uiVisible && (
-        <button
-          className="ui-toggle-fab"
-          onClick={handleToggleUI}
-          aria-label="Show controls"
-          title="Show controls (H)"
-        >
-          MENU
         </button>
       )}
     </div>
