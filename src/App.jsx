@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
-import html2canvas from 'html2canvas';
+import { captureFrame } from './utils/captureFrame';
 import NetArtCanvas from './components/NetArtCanvas.jsx';
 import BackgroundLayer from './components/BackgroundLayer.jsx';
 import ControlPanel from './components/ControlPanel.jsx';
@@ -169,29 +169,24 @@ export default function App() {
   }, []);
 
   const handleSnapshot = useCallback(async () => {
-    if (!containerRef.current) return;
+    // Behind the start gate the screen shows the gate, not the artwork.
+    if (!containerRef.current || !started) return;
     try {
-      const canvas = await html2canvas(containerRef.current, {
-        backgroundColor: '#09090b',
-        useCORS: true,
-        scale: 1,
-        logging: false,
-        ignoreElements: (el) =>
-          el.classList?.contains('capture-fab') ||
-          el.classList?.contains('ui-toggle-fab') ||
-          el.classList?.contains('control-panel') ||
-          el.classList?.contains('settings-drawer') ||
-          el.classList?.contains('debug-overlay') ||
-          el.classList?.contains('asset-modal-overlay'),
-      });
+      // Draws the artwork exactly as shown (see captureFrame.js). The chrome
+      // (controls, capture button, overlays) is simply never drawn.
+      const canvas = await captureFrame(containerRef.current);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('PNG encoding failed');
+      const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.download = `netart-captura-${Date.now()}.png`;
-      link.href = canvas.toDataURL('image/png');
+      link.href = url;
       link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (err) {
       console.error('Snapshot failed:', err);
     }
-  }, []);
+  }, [started]);
 
   const bgIndexRef = useRef(bgIndex);
   const upcomingBgRef = useRef(null); // pre-rolled next index, decoded ahead of mount
@@ -283,7 +278,7 @@ export default function App() {
     // The press that dismissed the chrome must not also swap the image.
     if (performance.now() - uiDismissedAtRef.current < 500) return;
     // ignore clicks on UI
-    if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen') || e.target.closest('.capture-fab') || e.target.closest('.ui-toggle-fab')) return;
+    if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen') || e.target.closest('.capture-fab')) return;
     setFgIndex(prev => {
       if (foregroundImages.length <= 1) return prev;
       let next;
@@ -828,16 +823,6 @@ export default function App() {
           title="Captura (S) — O to hide"
         >
           <span className="capture-fab-inner" />
-        </button>
-      )}
-      {started && !uiVisible && (
-        <button
-          className="ui-toggle-fab"
-          onClick={handleToggleUI}
-          aria-label="Show controls"
-          title="Show controls (H)"
-        >
-          MENU
         </button>
       )}
     </div>

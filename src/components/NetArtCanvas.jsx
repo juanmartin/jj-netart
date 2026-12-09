@@ -420,8 +420,8 @@ export default function NetArtCanvas({
     const handleTouchStart = (e) => {
       if (e.touches.length === 0) return;
       demoCancelledRef.current = true;
-      // Any tap on the artwork dismisses the floating chrome (mobile has no
-      // H key, and the MENU pill is replaced by the panel once it opens).
+      // Any tap on the artwork dismisses the floating chrome (a touch screen
+      // has no H key to close it with).
       const onInteractCb = propsRef.current.onCanvasInteract;
       if (onInteractCb) onInteractCb();
       const t = e.touches[0];
