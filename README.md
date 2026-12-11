@@ -18,7 +18,9 @@ npm run preview  # serves dist/ on http://localhost:4173
 The dev server runs under React StrictMode, which runs mount effects twice. One audible side effect: every dev load starts with randomized synth and delay values. To see and hear exactly what visitors get, use `npm run build && npm run preview`.
 
 ## How it runs
-- It opens on a start screen (a pulsing mark). The first click or tap starts the piece and unlocks audio, which browsers only allow after a gesture.
+- It opens on a start screen (a pulsing mark). The first click or tap starts the piece, unlocks audio and asks for fullscreen, both of which browsers only allow after a gesture. Fullscreen works on desktop browsers, Android and iPad; an iPhone cannot show a web page fullscreen.
+- It can be installed to the home screen (web app manifest + icons; the icon is the orchid cut-out). Installed on Android it opens truly fullscreen; on iPhone/iPad it opens without browser bars, but the status bar (clock, battery) stays on top of the artwork.
+- For an unattended phone or tablet, lock the device to the app: Guided Access on iPhone/iPad (Settings → Accessibility), screen pinning or a kiosk browser on Android. On the installation computer, start Chrome with `--kiosk <url>`.
 - A short demo stroke plays once, then the visitor paints.
 - Stamps are drawn on two full-screen canvases (one for permanent pixels, one for the live, fading stamps). There are no DOM stamps.
 - Backgrounds crossfade on a timer and presets rotate on a timer, so the piece keeps changing when nobody touches it.
@@ -66,12 +68,13 @@ src/main.jsx -> App.jsx                  all app state
 src/components/                          NetArtCanvas, BackgroundLayer, ControlPanel, AssetManagerModal,
                                          ShortcutsPanel, StartScreen, DebugOverlay, HeaderNav (renders nothing)
 src/hooks/useAudioSynth.js               pad synth + sampler + shared delay
-src/utils/                               assetLoader, sampleLoader, presetStorage, captureFrame, cssFilter
+src/utils/                               assetLoader, sampleLoader, presetStorage, captureFrame, cssFilter, fullscreen
 src/presets/*.json                       default, chinos_delay, dragon_chino_delay, dragon_esp,
                                          español_agudo, español_delay_invert, Random_flower_all
 src/index.css                            the single stylesheet
 public/assets/{foreground,background}/   images
 public/assets/samples/<PACK>/            vocal chops
+public/*.{png,webmanifest}               app icons, favicon, web app manifest (copied to dist/ by vite.config.js)
 ```
 
 Engineering notes, performance guardrails and known issues are in `AGENTS.md`.
