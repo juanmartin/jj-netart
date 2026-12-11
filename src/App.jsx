@@ -1,5 +1,6 @@
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { captureFrame } from './utils/captureFrame';
+import { enterFullscreen } from './utils/fullscreen.js';
 import NetArtCanvas from './components/NetArtCanvas.jsx';
 import BackgroundLayer from './components/BackgroundLayer.jsx';
 import ControlPanel from './components/ControlPanel.jsx';
@@ -128,10 +129,13 @@ export default function App() {
 
   // Startup gate: real trusted click on ENTER unlocks audio (autoplay
   // policy), preloads the sampler pack head, then reveals the experience
-  // and lets the intro demo run.
+  // and lets the intro demo run. The same tap asks for fullscreen (last:
+  // a fullscreen request consumes the gesture, the audio unlock must come
+  // first). No-op on iPhone and where the browser refuses.
   const handleStart = useCallback(() => {
     initAudio();
     preloadPack(samplerPack);
+    enterFullscreen();
     setStarted(true);
   }, [initAudio, preloadPack, samplerPack]);
 
