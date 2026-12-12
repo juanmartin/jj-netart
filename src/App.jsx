@@ -9,6 +9,8 @@ import ShortcutsPanel from './components/ShortcutsPanel.jsx';
 import HeaderNav from './components/HeaderNav.jsx';
 import StartScreen from './components/StartScreen.jsx';
 import DebugOverlay from './components/DebugOverlay.jsx';
+import CaptureFlow from './components/CaptureFlow.jsx';
+import { canvasToJpeg, enqueueCapture, initKioskToken, startOutbox } from './utils/captureOutbox.js';
 import { useAudioSynth } from './hooks/useAudioSynth.js';
 import { DEFAULT_FOREGROUND_ASSETS, DEFAULT_BACKGROUND_ASSETS, warmImagePoolStaggered } from './utils/assetLoader.js';
 import { SAMPLE_PACK_NAMES } from './utils/sampleLoader.js';
@@ -192,6 +194,61 @@ export default function App() {
     }
   }, [started]);
 
+  // ─── Capture to email (see docs/capture-email-strategies.md) ───
+  // Only on a browser that holds the kiosk token (given once through
+  // `#kiosk=<token>` in the address bar). Everywhere else the capture button
+  // keeps its plain PNG download, and `s` / CAPTURA always download.
+  const [kioskToken, setKioskToken] = useState(initKioskToken);
+  // Typing `#kiosk=…` into the address bar of an open page does not reload it.
+  useEffect(() => {
+    const onHash = () => setKioskToken(initKioskToken());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+  const [captureShot, setCaptureShot] = useState(null); // { blob, url } | { error } while the form is open
+  const captureBusyRef = useRef(false);
+  const captureOpenRef = useRef(false);
+  captureOpenRef.current = captureShot !== null;
+
+  const handleCapturePress = useCallback(async () => {
+    if (!kioskToken) { handleSnapshot(); return; }
+    if (!containerRef.current || !started || captureBusyRef.current || captureOpenRef.current) return;
+    captureBusyRef.current = true;
+    try {
+      // The picture is taken now, before the form covers the artwork.
+      const canvas = await captureFrame(containerRef.current);
+      const blob = await canvasToJpeg(canvas);
+      setCaptureShot({ blob, url: URL.createObjectURL(blob) });
+    } catch (err) {
+      console.error('Capture failed:', err);
+      setCaptureShot({ error: true });
+    } finally {
+      captureBusyRef.current = false;
+    }
+  }, [kioskToken, started, handleSnapshot]);
+
+  const handleCaptureClose = useCallback(() => {
+    setCaptureShot((shot) => {
+      if (shot?.url) URL.revokeObjectURL(shot.url);
+      return null;
+    });
+  }, []);
+
+  // Resolves with the capture's id once it is stored on this device.
+  const handleCaptureSubmit = useCallback(({ name, email, lang }) => {
+    if (!captureShot?.blob) return Promise.reject(new Error('No capture to send'));
+    return enqueueCapture({ name, email, lang, blob: captureShot.blob });
+  }, [captureShot]);
+
+  // Background uploads of what visitors left, from the first tap on.
+  useEffect(() => {
+    if (!started || !kioskToken) return undefined;
+    return startOutbox({
+      token: kioskToken,
+      onChange: (counts) => { statsRef.current.outbox = counts; },
+    });
+  }, [started, kioskToken]);
+
   const bgIndexRef = useRef(bgIndex);
   const upcomingBgRef = useRef(null); // pre-rolled next index, decoded ahead of mount
   const upcomingBgImgRef = useRef(null); // decode-warmed <img> for that index
@@ -282,7 +339,7 @@ export default function App() {
     // The press that dismissed the chrome must not also swap the image.
     if (performance.now() - uiDismissedAtRef.current < 500) return;
     // ignore clicks on UI
-    if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen') || e.target.closest('.capture-fab')) return;
+    if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen') || e.target.closest('.capture-fab') || e.target.closest('.capture-flow')) return;
     setFgIndex(prev => {
       if (foregroundImages.length <= 1) return prev;
       let next;
@@ -566,6 +623,8 @@ export default function App() {
   useEffect(() => {
     const handleKey = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      // The capture form owns the keyboard while it is open.
+      if (captureOpenRef.current) return;
 
       // Global: Esc closes any overlay
       if (e.key === 'Escape') {
@@ -692,6 +751,7 @@ export default function App() {
         onCanvasInteract={handleCanvasInteract}
         statsRef={statsRef}
         started={started}
+        paused={captureShot !== null}
       />
       <HeaderNav uiVisible={uiVisible} />
       <ControlPanel
@@ -819,15 +879,18 @@ export default function App() {
         onClose={() => setHelpOpen(false)}
       />
       {!started && <StartScreen onStart={handleStart} />}
-      {captureButtonVisible && !uiVisible && (
+      {captureButtonVisible && !uiVisible && !captureShot && (
         <button
           className="capture-fab"
-          onClick={handleSnapshot}
+          onClick={handleCapturePress}
           aria-label="Captura"
           title="Captura (S) — O to hide"
         >
           <span className="capture-fab-inner" />
         </button>
+      )}
+      {captureShot && (
+        <CaptureFlow shot={captureShot} onClose={handleCaptureClose} onSubmit={handleCaptureSubmit} />
       )}
     </div>
   );

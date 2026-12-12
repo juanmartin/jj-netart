@@ -59,7 +59,8 @@ export default function NetArtCanvas({
   onPadMove,
   onCanvasInteract,
   statsRef = null,
-  started = true
+  started = true,
+  paused = false
 }) {
   // Latest props for the long-lived callbacks/rAF loop. Keeping settings in a
   // ref means no callback identity ever changes when a slider moves, so the
@@ -79,6 +80,7 @@ export default function NetArtCanvas({
     onPadMove,
     onCanvasInteract,
     statsRef,
+    paused,
   };
 
   const containerRef = useRef(null);
@@ -315,6 +317,9 @@ export default function NetArtCanvas({
   }, []);
 
   const handleMove = useCallback((clientX, clientY) => {
+    // While the capture form is open nothing paints and nothing sounds, even
+    // for a touch that began on the artwork before the form appeared.
+    if (propsRef.current.paused) return;
     const { onPadMove: onPadMoveCb, spacing: currentSpacing } = propsRef.current;
     if (onPadMoveCb) onPadMoveCb(clientX, clientY);
 
@@ -418,7 +423,7 @@ export default function NetArtCanvas({
     if (!el) return;
 
     const handleTouchStart = (e) => {
-      if (e.touches.length === 0) return;
+      if (e.touches.length === 0 || propsRef.current.paused) return;
       demoCancelledRef.current = true;
       // Any tap on the artwork dismisses the floating chrome (a touch screen
       // has no H key to close it with).

@@ -12,6 +12,12 @@
       "runtimeExecutable": "npx",
       "runtimeArgs": ["vite", "preview", "--port", "4173", "--strictPort"],
       "port": 4173
+    },
+    {
+      "name": "jj-netart-netlify-dev",
+      "runtimeExecutable": "netlify",
+      "runtimeArgs": ["dev", "--offline"],
+      "port": 8888
     }
   ]
 }

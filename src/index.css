@@ -97,6 +97,17 @@ html, body {
   cursor: pointer !important;
 }
 
+/* The capture form is used with a pointer too */
+.app-container.hide-cursor .capture-flow,
+.app-container.hide-cursor .capture-flow * {
+  cursor: default !important;
+}
+
+.app-container.hide-cursor .capture-flow button:not(:disabled),
+.app-container.hide-cursor .capture-flow .cf-field {
+  cursor: pointer !important;
+}
+
 /* ─── Background Layer ─── */
 .background-layer {
   position: absolute;
@@ -945,4 +956,458 @@ html, body {
     height: 18px;
     border-radius: 3px;
   }
+}
+
+/* ───────────────────────────────────────────
+   Capture to email — the form that opens over the artwork
+   (CaptureFlow.jsx, ScreenKeyboard.jsx). Sizes follow the viewport so the
+   same form works on a phone and on a 4K touch screen. Nothing in it scrolls.
+   ─────────────────────────────────────────── */
+.capture-flow {
+  --cf-u: clamp(14px, 2.1vmin, 34px);
+  --cf-w: min(100%, 120vh, 1280px);
+  position: fixed;
+  inset: 0;
+  z-index: 250; /* above the modals, below the start gate */
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--cf-u) * 0.6);
+  padding:
+    calc(10px + env(safe-area-inset-top, 0px))
+    calc(12px + env(safe-area-inset-right, 0px))
+    calc(12px + env(safe-area-inset-bottom, 0px))
+    calc(12px + env(safe-area-inset-left, 0px));
+  background: rgba(9, 9, 11, 0.95);
+  color: var(--text-primary);
+  font-family: 'Outfit', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
+  font-size: var(--cf-u);
+  line-height: 1.35;
+  cursor: default;
+  animation: cfIn 0.18s ease-out;
+}
+
+@keyframes cfIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.capture-flow button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.capture-flow button:focus {
+  outline: none;
+}
+
+.capture-flow h2 {
+  font-size: 1.5em;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.cf-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  min-height: calc(var(--cf-u) * 2.6);
+}
+
+.cf-lang {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.cf-lang button {
+  min-width: 5.2em;
+  padding: 0.55em 1.1em;
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+}
+
+.cf-lang button.on {
+  background: var(--text-primary);
+  color: var(--bg-base);
+}
+
+.cf-close {
+  width: 2.6em;
+  height: 2.6em;
+  border-radius: 50%;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.cf-body {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--cf-u) * 0.9);
+  text-align: center;
+}
+
+.cf-body p {
+  max-width: 34em;
+}
+
+.cf-picture {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+}
+
+.cf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(var(--cf-u) * 0.8);
+  flex: 0 0 auto;
+}
+
+.cf-btn {
+  min-height: 3.1em;
+  min-width: 8em;
+  padding: 0.6em 1.5em;
+  font-size: 1.1em;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+
+.cf-btn.primary {
+  background: var(--text-primary);
+  border-color: var(--text-primary);
+  color: var(--bg-base);
+  font-weight: 500;
+}
+
+.cf-btn:active {
+  transform: scale(0.97);
+}
+
+.cf-btn:disabled {
+  opacity: 0.45;
+}
+
+/* ─ Name and email ─ */
+.cf-details {
+  justify-content: space-between;
+}
+
+.cf-form {
+  flex: 1 1 0;
+  min-height: 0;
+  width: var(--cf-w);
+  display: flex;
+  align-items: center;
+  gap: calc(var(--cf-u) * 0.9);
+  text-align: left;
+}
+
+.cf-thumb {
+  flex: 0 0 auto;
+  height: clamp(64px, 17vmin, 280px);
+  max-width: 34%;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+}
+
+.cf-fields {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--cf-u) * 0.5);
+}
+
+.cf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15em;
+  padding: 0.5em 0.8em;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  background: rgba(24, 24, 27, 0.7);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.cf-field.active {
+  border-color: var(--text-primary);
+  background: var(--bg-surface);
+}
+
+.cf-label {
+  font-family: var(--font-mono);
+  font-size: 0.62em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.cf-label em {
+  font-style: normal;
+  color: var(--text-dim);
+}
+
+.cf-value {
+  display: block;
+  min-height: 1.35em;
+  font-size: 1.45em;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.cf-value.cf-small { font-size: 1.05em; min-height: 1.86em; line-height: 1.86; }
+.cf-value.cf-tiny { font-size: 0.8em; min-height: 2.44em; line-height: 2.44; }
+
+.cf-value u {
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.2em;
+  color: var(--text-muted);
+}
+
+.cf-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  background: var(--text-primary);
+  animation: cfBlink 1s steps(1) infinite;
+}
+
+@keyframes cfBlink {
+  50% { opacity: 0; }
+}
+
+.cf-consent {
+  font-size: 0.72em;
+  color: var(--text-dim);
+}
+
+.cf-suggest {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0.45em 1em;
+  font-size: 0.85em;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ─ Confirm / done / error ─ */
+.cf-big-name {
+  font-size: 1.5em;
+}
+
+.cf-big-email {
+  max-width: 100% !important;
+  font-family: var(--font-mono);
+  font-size: clamp(20px, 4.6vmin, 76px);
+  overflow-wrap: anywhere;
+}
+
+.cf-code-label {
+  margin-top: 0.6em;
+  font-family: var(--font-mono);
+  font-size: 0.7em;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.cf-code {
+  font-family: var(--font-mono);
+  font-size: 2.6em;
+  letter-spacing: 0.18em;
+}
+
+.cf-idle {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--cf-u) * 1.2);
+  background: rgba(9, 9, 11, 0.93);
+  font-size: 1.4em;
+}
+
+/* ─ On-screen keyboard ─ */
+.screen-keyboard {
+  --sk-h: clamp(34px, min(8.6vh, 13vw), 92px);
+  --sk-gap: clamp(4px, 0.8vmin, 11px);
+  flex: 0 0 auto;
+  width: var(--cf-w);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+}
+
+.sk-row,
+.sk-strip {
+  display: flex;
+  gap: var(--sk-gap);
+  height: var(--sk-h);
+}
+
+.sk-row.sk-inset {
+  padding: 0 5%;
+}
+
+.sk-key,
+.sk-chip,
+.sk-candidate,
+.sk-page {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0;
+  border-radius: clamp(5px, 1vmin, 12px);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  font-size: calc(var(--sk-h) * 0.42);
+  line-height: 1;
+  overflow: hidden;
+}
+
+.sk-key:active,
+.sk-chip:active,
+.sk-candidate:active,
+.sk-page:active,
+.sk-key.sk-on {
+  background: var(--text-primary);
+  color: var(--bg-base);
+}
+
+.sk-key.sk-wide { flex-grow: 1.6; }
+.sk-key.sk-space { flex-grow: 4.5; }
+.sk-key.sk-accent { border-color: var(--text-muted); }
+
+.sk-key.sk-next {
+  flex-grow: 2.6;
+  background: var(--text-primary);
+  border-color: var(--text-primary);
+  color: var(--bg-base);
+  font-size: calc(var(--sk-h) * 0.32);
+  font-weight: 500;
+}
+
+.sk-key.sk-next:disabled {
+  opacity: 0.3;
+}
+
+.sk-chip {
+  font-family: var(--font-mono);
+  font-size: calc(var(--sk-h) * 0.26);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background: transparent;
+}
+
+.sk-candidates {
+  align-items: stretch;
+}
+
+.sk-buffer {
+  flex: 0 0 auto;
+  min-width: 3.2em;
+  padding: 0 0.5em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: calc(var(--sk-h) * 0.3);
+  color: var(--text-muted);
+  border-bottom: 2px solid var(--text-muted);
+}
+
+.sk-candidate {
+  position: relative;
+  font-size: calc(var(--sk-h) * 0.5);
+  background: var(--bg-surface);
+}
+
+.sk-candidate small {
+  position: absolute;
+  top: 8%;
+  left: 10%;
+  font-family: var(--font-mono);
+  font-size: 0.34em;
+  color: var(--text-dim);
+}
+
+.sk-pager {
+  flex: 0 0 auto;
+  display: flex;
+  gap: var(--sk-gap);
+}
+
+.sk-page {
+  flex: 0 0 auto;
+  width: calc(var(--sk-h) * 0.8);
+}
+
+.sk-page:disabled {
+  opacity: 0.3;
+}
+
+.sk-hint {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: calc(var(--sk-h) * 0.26);
+  color: var(--text-dim);
+}
+
+/* Narrow screens: the domain chips take two lines */
+@media (max-width: 600px) {
+  .sk-domains {
+    height: auto;
+    flex-wrap: wrap;
+  }
+
+  .sk-chip {
+    flex: 1 1 30%;
+    height: calc(var(--sk-h) * 0.8);
+    font-size: 12px;
+  }
+}
+
+/* Short screens (a phone on its side): fields side by side, no thumbnail */
+@media (max-height: 520px) {
+  .capture-flow {
+    gap: 4px;
+    padding-top: calc(4px + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .cf-top { min-height: 0; }
+  .cf-lang button { padding: 0.3em 0.9em; }
+  .cf-close { width: 2em; height: 2em; }
+  .cf-thumb, .cf-consent { display: none; }
+  .cf-fields { flex-direction: row; flex-wrap: wrap; align-items: stretch; }
+  .cf-field { flex: 1 1 40%; min-width: 0; padding: 0.25em 0.7em; }
+  .cf-suggest { flex: 1 1 100%; }
+  .cf-value { font-size: 1.2em; }
+  .screen-keyboard { --sk-h: clamp(28px, 9.2vh, 40px); }
 }

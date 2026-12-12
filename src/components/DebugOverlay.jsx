@@ -35,6 +35,7 @@ export default function DebugOverlay({ visible, statsRef, bgTotal, maxStamps }) 
           voices: s.voices ?? 0,
           cache: s.cacheSize ?? 0,
           audioState: s.audioState || 'none',
+          outbox: s.outbox || null,
           mem: mem != null ? mem / 1048576 : null,
         });
         acc = 0;
@@ -71,6 +72,8 @@ export default function DebugOverlay({ visible, statsRef, bgTotal, maxStamps }) 
       {row('SMP CACHE', `${snap.cache}/25`, false)}
       {row('BG', `${Math.min(2, bgTotal)}/${bgTotal}`, false)}
       {row('HEAP', snap.mem == null ? 'n/a' : snap.mem.toFixed(0) + 'MB', snap.mem != null && snap.mem > 500)}
+      {/* Captures waiting to upload / refused by the server (kiosk only). */}
+      {snap.outbox && row('OUTBOX', `${snap.outbox.pending} · ${snap.outbox.parked} held`, snap.outbox.parked > 0)}
     </div>
   );
 }

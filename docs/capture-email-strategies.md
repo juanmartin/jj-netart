@@ -1,6 +1,8 @@
-# Capture to email — plan (not implemented)
+# Capture to email — research and plan
 
-**Status:** a plan. Nothing in the repo implements any of it. Written 2026-12-08 from research done 2026-12-07. Updated 2026-12-12: the owner confirmed the Netlify account is on a legacy plan (section 5).
+**Status (2026-12-12):** the recommended route is now built — browser form, on-screen keyboard, upload queue and the Netlify functions. How it works and what was tested is in `AGENTS.md`, section "Capture to email"; this document is the research behind it and is not kept in step with the code. Not built: the owner screen, the QR option. Never tried: a real Netlify deploy and a real mailbox.
+
+**Original status:** a plan. Nothing in the repo implemented any of it when this was written. Written 2026-12-08 from research done 2026-12-07. Updated 2026-12-12: the owner confirmed the Netlify account is on a legacy plan (section 5).
 
 **What the owner asked for:** at the installation a visitor presses the capture button, types an email address on an on-screen keyboard, and receives the image by email. Worst case, the image is stored together with the address so it can be sent by hand later.
 
