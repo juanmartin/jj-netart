@@ -1,12 +1,12 @@
 # Capture to email — plan (not implemented)
 
-**Status:** a plan. Nothing in the repo implements any of it. Written 2026-12-08 from research done 2026-12-07.
+**Status:** a plan. Nothing in the repo implements any of it. Written 2026-12-08 from research done 2026-12-07. Updated 2026-12-12: the owner confirmed the Netlify account is on a legacy plan (section 5).
 
 **What the owner asked for:** at the installation a visitor presses the capture button, types an email address on an on-screen keyboard, and receives the image by email. Worst case, the image is stored together with the address so it can be sent by hand later.
 
 **Owner's steer (2026-12-07):** the piece is hosted on Netlify; do it only if it can be free, otherwise leave it for the end.
 
-**Short answer:** it can be free. One Netlify Function stores each capture in Netlify Blobs and sends it through a Gmail account over SMTP with an app password. No domain, no email-provider account, no paid plan. Two things are unchecked: which kind of Netlify plan the account is on (section 5), and whether Gmail accepts sign-ins from Netlify's servers (section 12).
+**Short answer:** it can be free. One Netlify Function stores each capture in Netlify Blobs and sends it through a Gmail account over SMTP with an app password. No domain, no email-provider account, no paid plan. The account is on a legacy Netlify plan (owner, 2026-12-12), so Netlify's own limits are far away (section 5). One thing is still unchecked: whether Gmail accepts sign-ins from Netlify's servers (section 12).
 
 How to read the labels in this document:
 - **checked** — read on the provider's own page on 2026-12-07 (sources in section 13).
@@ -111,7 +111,19 @@ Never give any of these a `VITE_` prefix: Vite ships such variables to the brows
 | Gmail sign-in from Netlify's servers | Unknown | **not verified** | See section 12 |
 | Outbound SMTP from a function | AWS says ports 465 and 587 are not restricted on Lambda (only 25); nothing Netlify-specific found | not verified for Netlify | Test before building on it |
 
-## 5. Open question: legacy or credit-based Netlify plan
+## 5. Netlify plan: legacy (answered 2026-12-12)
+
+The owner confirmed on 2026-12-12 that the account is on a legacy plan. The free tier is assumed here, since the owner wants the feature free; which legacy tier it is was not stated.
+
+What that means for this plan:
+- There are no credits. The credit costs and the "site is paused" risk below do not apply.
+- 300 captures a day is about 9,000 function calls a month, plus about 2,900 for a sweep every 15 minutes: roughly 12,000 of the 125,000 allowed per site, about 10% (**estimate**).
+- Run time would be about 8–10 hours a month at a guessed 3 s per call (**estimate**). The legacy allowance for run-time hours was not stated on the page read, so check it in the dashboard before the show.
+- Bandwidth: serving each image back once (QR option, or the owner pulling images out) is about 9 GB a month at 1 MB each, of 100 GB shared with the piece's own images and sounds (**estimate**). Bandwidth is a hard limit on this plan.
+- Netlify Forms is not an option: 100 submissions per site per month.
+- Do not switch the account to a credit-based plan. The switch cannot be undone, and the credit-based Free plan is the tighter one for this use.
+
+The comparison below is kept for reference.
 
 Accounts created before 2025-09-04 are on a legacy plan unless switched; switching cannot be undone (**checked**). The plan is shown in the team dashboard under Usage & billing, Billing details, Plan.
 
@@ -125,7 +137,7 @@ Accounts created before 2025-09-04 are on a legacy plan unless switched; switchi
 
 All rows **checked**. Runtime hours on the legacy plan were not stated on the page read.
 
-Cost of 300 captures a day on the credit-based plan (**estimate**, assuming about 3 s per call at 1 GB):
+Cost of 300 captures a day on the credit-based plan, which this account is not on (**estimate**, assuming about 3 s per call at 1 GB):
 - Store and email, nothing served back: about 75 credits a month. A 10-day show: about 27.
 - The scheduled job every 15 minutes: about 8 a month.
 - Serving each image back once (QR option, or the owner pulling images out to send from home): about 6 a day.
@@ -135,13 +147,13 @@ On the credit-based plan, running out pauses the site the installation loads fro
 
 ## 6. Fallbacks
 
-**If Gmail does not accept sign-ins from Netlify's servers.** The function only stores. Sending moves to a small script on the owner's own computer, which reads captures through the owner-export function and sends through the same mailbox. Still free. On a credit-based plan, pulling the images out costs bandwidth (section 5).
+**If Gmail does not accept sign-ins from Netlify's servers.** The function only stores. Sending moves to a small script on the owner's own computer, which reads captures through the owner-export function and sends through the same mailbox. Still free. Pulling the images out counts against the legacy plan's 100 GB of bandwidth (section 5).
 
 **Another sender.** Brevo's free plan is the only other one usable without a domain: 300 emails a day, and a free-mail From address is replaced by an address at a Brevo domain (**snippet**). It has no headroom over 300 a day. See section 10.
 
 **No email at all, still free.**
 - *Store now, send by hand later.* The function stops after storing; the owner exports a list of id, address and image.
-- *Netlify Forms with a file field.* Almost no back-end code; the owner gets one notification per capture. Credit-based plans only (legacy allows 100 a month). Request limit 8 MB, 30 s timeout (**checked**). How long files are kept and how the spam filter treats submissions is not stated.
+- *Netlify Forms with a file field.* Not usable on this account: the legacy plan allows 100 submissions a month, and only credit-based plans have unlimited forms. Almost no back-end code; the owner gets one notification per capture. Request limit 8 MB, 30 s timeout (**checked**). How long files are kept and how the spam filter treats submissions is not stated.
 - *QR code or short link.* The screen shows a QR code for a link; a function serves the image from Blobs. Nothing is typed and no address is kept. The link can be shown before the upload has landed if the id is made in the browser; the link page says "not ready yet" until then.
 
 **If the venue's internet is doubtful.** The page itself needs the connection: there is no service worker, and images and sounds are fetched as they are first used. In that case serve the built app from the installation computer and keep everything local:
@@ -260,7 +272,7 @@ Order:
 
 ## 12. Uncertain or not verified
 
-1. The Netlify plan type, and on a credit-based plan how many credits the site already uses.
+1. Which legacy tier the account is on (free is assumed), its run-time-hours allowance, and how much of the 100 GB of bandwidth the site already uses in a month.
 2. Whether Gmail SMTP with an app password works from a Netlify Function at all: port reachability and Google's treatment of sign-ins from a data-centre address. Not tested.
 3. Inbox placement of up to 300 similar messages a day from a personal mailbox, and whether a new account is held to a lower limit.
 4. Blobs is labelled Beta with no published quota; this could change.
@@ -271,7 +283,7 @@ Order:
 9. The fidelity gaps of the capture itself (see Snapshot in `AGENTS.md`) carry over to the emailed image.
 
 Questions for the owner:
-1. Legacy or credit-based Netlify plan?
+1. ~~Legacy or credit-based Netlify plan?~~ Answered 2026-12-12: legacy.
 2. Is the venue's internet dependable enough to run the piece from Netlify, or should it run from the installation computer?
 3. Is the installation screen touch-only, or is a keyboard or mouse within the visitors' reach?
 4. Which mailbox sends, and what name and reply address should visitors see?
