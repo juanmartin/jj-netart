@@ -14,6 +14,10 @@ export const ID_PATTERN = /^(\d{4})(\d{2})(\d{2})-(\d{6})-([A-HJ-NP-Z2-9]{6})$/;
 const EMAIL_PATTERN = /^[a-z0-9._%+-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/;
 const RESEND_AFTER_MS = 5 * 60 * 1000; // a send that has been "in progress" this long is retried
 const MAX_ATTEMPTS = 10;
+// nodemailer's codes for "this one message was refused" (a bad recipient, a
+// rejected body). Every other failure — sign-in refused, no connection, a
+// timeout — is the mailbox's problem, not the capture's.
+const MESSAGE_ERRORS = new Set(['EENVELOPE', 'EMESSAGE']);
 
 export const recKey = (id) => `rec/${id}`;
 export const imgKey = (id) => `img/${id}`;
@@ -22,8 +26,10 @@ export const pendingKey = (id) => `pending/${id}`;
 // Site-wide stores are shared by every deploy of the site, previews included,
 // so each deploy context gets its own store: a test on a preview can never
 // mail, list or purge the show's real captures.
+// If the context is ever missing, the name falls back to a store of its own
+// rather than to the production one.
 export function storeName(context) {
-  const ctx = String(context?.deploy?.context || 'production').toLowerCase().replace(/[^a-z0-9-]/g, '-');
+  const ctx = String(context?.deploy?.context || 'unknown').toLowerCase().replace(/[^a-z0-9-]/g, '-');
   return ctx === 'production' ? 'captures' : `captures-${ctx}`.slice(0, 60);
 }
 
@@ -101,9 +107,15 @@ export async function deliver(store, rec, imageBytes, now = Date.now()) {
   } catch (err) {
     // Only the error class is kept: SMTP replies can echo the address.
     const reason = String(err?.code || err?.responseCode || 'send_failed').slice(0, 40);
-    await store.setJSON(recKey(rec.id), { ...rec, attempts, sendingAt: now, error: reason });
+    // A capture uses up one of its attempts only when the message itself was
+    // refused. While the mailbox is unreachable or refuses the sign-in, every
+    // capture stays fully retryable, for as long as it takes to fix.
+    const mailboxDown = !MESSAGE_ERRORS.has(reason);
+    await store.setJSON(recKey(rec.id), {
+      ...rec, attempts: mailboxDown ? rec.attempts || 0 : attempts, sendingAt: now, error: reason,
+    });
     console.warn(`[capture] send failed id=${rec.id} reason=${reason}`);
-    return { sent: false, reason };
+    return { sent: false, reason, mailboxDown };
   }
   await store.setJSON(recKey(rec.id), {
     ...rec, status: 'sent', attempts, sendingAt: null, sentAt: new Date(now).toISOString(), error: null,
@@ -146,8 +158,12 @@ export async function sendPending(store, { budgetMs = 20000, now = Date.now() } 
     }
     const outcome = await deliver(store, claimed, image);
     if (outcome.sent) result.sent++;
-    else if (outcome.reason === 'daily_cap') { result.waiting++; result.reason = 'daily_cap'; break; }
-    else result.failed++;
+    else if (outcome.reason === 'daily_cap' || outcome.mailboxDown) {
+      // No point trying the rest in this run: they would fail the same way.
+      result.waiting++;
+      result.reason = outcome.mailboxDown ? `mailbox_${outcome.reason}` : 'daily_cap';
+      break;
+    } else result.failed++;
   }
   return result;
 }

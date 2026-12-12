@@ -142,6 +142,13 @@ async function upload(rec, token) {
       body: form,
       signal: controller.signal,
     });
+    if (res.ok) {
+      // Only the function's own answer counts as "the server has it". A 200
+      // from anything else (a page served in its place, a proxy) must not make
+      // this device drop the only copy.
+      const body = await res.json().catch(() => null);
+      return body && body.id === rec.id ? res.status : 0;
+    }
     return res.status;
   } finally {
     clearTimeout(timer);
@@ -162,7 +169,7 @@ export async function drainOutbox() {
       try {
         status = await upload(rec, token);
       } catch {
-        status = 0; // offline, timed out, connection dropped
+        status = 0; // offline, timed out, connection dropped, or not our answer
       }
       if (status >= 200 && status < 300) {
         // The server has it (a repeat of an id it already holds also answers 2xx).

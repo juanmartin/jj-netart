@@ -115,7 +115,7 @@ export default function CaptureFlow({ shot, onClose, onSubmit }) {
   const lastActivityRef = useRef(Date.now());
   const t = STRINGS[lang];
 
-  // The pinyin table (10 kB, its own chunk) is fetched when the form opens, so
+  // The pinyin table (its own chunk, 18 kB gzipped) is fetched when the form opens, so
   // it is there by the time someone picks Chinese and starts typing.
   useEffect(() => {
     let alive = true;
