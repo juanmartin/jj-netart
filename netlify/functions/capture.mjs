@@ -1,29 +1,64 @@
-// POST /api/capture — receives one capture from the installation's browser,
-// stores it in Netlify Blobs and emails it to the visitor.
+// POST /api/capture — emails one capture to the visitor, right now.
 //
-// Body: multipart/form-data with id, email, name, lang and image (a JPEG).
-// Header: Authorization: Bearer <KIOSK_TOKEN>.
+// Nothing is stored: no database, no queue, no log of who asked. The answer is
+// the real outcome of the send, and the form shows it to the visitor, who can
+// try again. Body: multipart/form-data with email, name, lang and image (JPEG).
 //
-// A 2xx answer means "the server has it": the browser then drops its copy.
-// Whether the mail went out already is in `status` ("sent" or "stored");
-// stored captures are sent later by the sweep or the owner endpoint.
+// There is no access key, so anyone can call this. What keeps it from being a
+// useful spam tool: the text of the email is fixed, the only free text is a
+// short name that cannot hold a link, browsers on other sites are refused,
+// calls are rate limited, and the mailbox's own daily limit is the ceiling. To
+// switch it off (after the show), delete GMAIL_APP_PASSWORD in Netlify.
 
-import {
-  MAX_IMAGE_BYTES, ID_PATTERN, bearerMatches, capturesStore, cleanEmail, cleanName,
-  deliver, idDate, imgKey, isJpeg, json, pendingKey, recKey,
-} from '../lib/captures.mjs';
-import { mailConfigured } from '../lib/mailer.mjs';
+import { mailConfigured, sendCaptureMail } from '../lib/mailer.mjs';
 
-const DAY = 24 * 60 * 60 * 1000;
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024; // function bodies stop near 4.5 MB of binary
+const EMAIL_PATTERN = /^[a-z0-9._%+-]{1,64}@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}$/;
 
-export default async (req, context) => {
+function json(status, body) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+  });
+}
+
+// Browsers always send Origin on a POST. A script can fake it, so this only
+// stops other websites from using the endpoint through their visitors.
+function sameOrigin(req) {
+  try {
+    const host = new URL(req.headers.get('origin')).host;
+    return host === new URL(req.url).host || host === req.headers.get('host');
+  } catch {
+    return false;
+  }
+}
+
+function cleanEmail(value) {
+  const email = String(value || '').trim().toLowerCase();
+  if (email.length > 254 || !EMAIL_PATTERN.test(email) || email.includes('..')) return null;
+  return email;
+}
+
+// Letters of any script, digits, spaces and . ' - only. A dot survives only
+// before a space or at the end ("J. R."), so a name can never read as a link.
+function cleanName(value) {
+  const name = String(value || '')
+    .replace(/[^\p{L}\p{M}\p{N}.'\- ]/gu, ' ')
+    .replace(/\.(?=\S)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return Array.from(name).slice(0, 40).join('');
+}
+
+function isJpeg(bytes) {
+  const b = new Uint8Array(bytes);
+  return b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+}
+
+export default async (req) => {
   if (req.method !== 'POST') return json(405, { error: 'method_not_allowed' });
-
-  // Fail closed: whatever this accepts is mailed from the show's mailbox.
-  const expected = process.env.KIOSK_TOKEN;
-  if (!expected) return json(503, { error: 'not_configured' });
-  if (!bearerMatches(req, expected)) return json(401, { error: 'bad_token' });
-
+  if (!sameOrigin(req)) return json(403, { error: 'wrong_origin' });
+  if (!mailConfigured()) return json(503, { error: 'mail_not_configured' });
   if (Number(req.headers.get('content-length') || 0) > MAX_IMAGE_BYTES + 64 * 1024) {
     return json(413, { error: 'too_large' });
   }
@@ -35,58 +70,31 @@ export default async (req, context) => {
     return json(400, { error: 'bad_form' });
   }
 
-  const id = String(form.get('id') || '');
-  const when = idDate(id);
-  if (!ID_PATTERN.test(id) || when === null || when > Date.now() + 2 * DAY) return json(400, { error: 'bad_id' });
-
   const email = cleanEmail(form.get('email'));
   if (!email) return json(400, { error: 'bad_email' });
-  const name = cleanName(form.get('name'));
-  const lang = form.get('lang') === 'zh' ? 'zh' : 'en';
-
   const file = form.get('image');
   if (!file || typeof file === 'string') return json(400, { error: 'no_image' });
   if (file.size > MAX_IMAGE_BYTES) return json(413, { error: 'too_large' });
   const bytes = await file.arrayBuffer();
   if (!isJpeg(bytes)) return json(400, { error: 'not_jpeg' });
 
-  const store = capturesStore(context);
-
-  // A retried upload must never produce a second email.
-  const existing = await store.get(recKey(id), { type: 'json' });
-  if (existing) return json(200, { id, status: existing.status === 'sent' ? 'sent' : 'stored', duplicate: true });
-
-  const now = Date.now();
-  const canSend = mailConfigured();
-  const rec = {
-    id, email, name, lang,
-    createdAt: new Date(now).toISOString(),
-    bytes: bytes.byteLength,
-    status: 'pending',
-    attempts: 0,
-    // The claim on sending. While it is fresh nothing else sends this capture.
-    sendingAt: canSend ? now : null,
-    sentAt: null,
-    error: null,
-  };
-
-  await store.set(imgKey(id), bytes);
-  const created = await store.setJSON(recKey(id), rec, { onlyIfNew: true });
-  // Two copies of the same upload raced: the other one owns the send.
-  if (!created.modified) return json(200, { id, status: 'stored', duplicate: true });
-  await store.set(pendingKey(id), '1');
-
-  if (!canSend) return json(200, { id, status: 'stored' });
-
-  // Wait for the send before answering: nothing guarantees a function keeps
-  // running after its response.
-  const outcome = await deliver(store, rec, bytes, now);
-  return json(200, { id, status: outcome.sent ? 'sent' : 'stored' });
+  try {
+    await sendCaptureMail({
+      email,
+      name: cleanName(form.get('name')),
+      lang: form.get('lang') === 'zh' ? 'zh' : 'en',
+    }, bytes);
+  } catch (err) {
+    // Only the error class is logged: SMTP replies can repeat the address.
+    const reason = String(err?.code || err?.responseCode || 'send_failed').slice(0, 40);
+    console.warn(`[capture] send failed reason=${reason}`);
+    return json(502, { error: 'send_failed', reason });
+  }
+  return json(200, { sent: true });
 };
 
 export const config = {
   path: '/api/capture',
   method: 'POST',
-  // One kiosk sends from one address; this only stops a flood.
-  rateLimit: { windowLimit: 30, windowSize: 60, aggregateBy: ['ip', 'domain'] },
+  rateLimit: { windowLimit: 10, windowSize: 60, aggregateBy: ['ip', 'domain'] },
 };

@@ -1,13 +1,13 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import ScreenKeyboard from './ScreenKeyboard.jsx';
 
 // The visitor's side of capture-to-email: an overlay that opens with the
 // picture just taken and walks through preview → name and email → confirm →
 // done. English or Chinese, chosen on the first screen.
 //
-// "Done" is shown when the capture is safely stored on this device (onSubmit
-// resolves). It never says "sent": the upload and the email happen later, in
-// the background (src/utils/captureOutbox.js).
+// The email goes out while the visitor waits: "done" is shown only when it was
+// really sent (onSubmit resolves). If not, the form says so and keeps what was
+// typed, so trying again is one tap. Nothing is stored anywhere.
 //
 // An abandoned form must not block the next visitor: after IDLE_MS without a
 // touch it counts down and closes, discarding what was typed.
@@ -26,22 +26,25 @@ const STRINGS = {
     previewTitle: 'Your picture',
     again: 'Paint again',
     send: 'Send it to my email',
+    save: 'Save image',
     name: 'Your name',
     nameHint: 'optional',
     email: 'Your email',
     next: 'Next',
-    consent: 'Your name and email are used only to send you this picture, and are deleted afterwards.',
+    consent: 'Your name and email are used only to send you this picture.',
     didYouMean: 'Did you mean',
     confirmTitle: 'Is this right?',
     fix: 'Change',
     confirmSend: 'Send',
-    saving: 'Saving…',
-    doneTitle: 'On its way!',
-    doneText: 'Your picture will arrive by email. It can take a while, and it may land in your spam folder.',
-    code: 'Your code',
+    sending: 'Sending…',
+    doneTitle: 'Sent!',
+    doneText: 'Your picture should reach your inbox in a few minutes. If you do not see it, check your spam folder.',
     close: 'Done',
     errorTitle: 'Something went wrong',
-    errorText: 'Your picture could not be saved. Please try again.',
+    errorText: 'The picture could not be taken. Please try again.',
+    failedTitle: 'It was not sent',
+    failedText: 'The email could not be sent right now. Nothing was lost: you can try again.',
+    retry: 'Try again',
     back: 'Back',
     idle: (n) => `Still there? Closing in ${n}`,
     stay: 'I am still here',
@@ -50,22 +53,25 @@ const STRINGS = {
     previewTitle: '你的作品',
     again: '继续创作',
     send: '发送到我的邮箱',
+    save: '保存图片',
     name: '你的名字',
     nameHint: '选填',
     email: '你的邮箱',
     next: '下一步',
-    consent: '你的名字和邮箱仅用于向你发送这张图片，之后会被删除。',
+    consent: '你的名字和邮箱仅用于向你发送这张图片。',
     didYouMean: '你是想输入',
     confirmTitle: '请确认',
     fix: '修改',
     confirmSend: '发送',
-    saving: '正在保存…',
-    doneTitle: '已在路上！',
-    doneText: '图片将通过邮件发送给你，可能需要一些时间，也请查看垃圾邮件箱。',
-    code: '你的编号',
+    sending: '正在发送…',
+    doneTitle: '已发送！',
+    doneText: '图片会在几分钟内到达你的邮箱。如果没有看到，请查看垃圾邮件箱。',
     close: '完成',
     errorTitle: '出错了',
-    errorText: '图片未能保存，请重试。',
+    errorText: '未能生成图片，请重试。',
+    failedTitle: '未能发送',
+    failedText: '邮件暂时无法发送。图片还在，你可以再试一次。',
+    retry: '重试',
     back: '返回',
     idle: (n) => `还在吗？${n} 秒后关闭`,
     stay: '我还在',
@@ -100,7 +106,21 @@ function initialLang() {
   return /^zh\b/i.test(navigator.language || '') ? 'zh' : 'en';
 }
 
-export default function CaptureFlow({ shot, onClose, onSubmit }) {
+// Shows the captured canvas without encoding it, scaled to at most `maxSide`.
+function Picture({ canvas, maxSide, className }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {
+    const scale = Math.min(1, maxSide / Math.max(canvas.width, canvas.height));
+    ref.current.width = Math.round(canvas.width * scale);
+    ref.current.height = Math.round(canvas.height * scale);
+    const ctx = ref.current.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(canvas, 0, 0, ref.current.width, ref.current.height);
+  }, [canvas, maxSide]);
+  return <canvas ref={ref} className={className} aria-hidden="true" />;
+}
+
+export default function CaptureFlow({ shot, onClose, onSubmit, onSave }) {
   const [lang, setLang] = useState(initialLang);
   const [step, setStep] = useState(shot.error ? 'error' : 'preview');
   const [field, setField] = useState('name');
@@ -108,7 +128,6 @@ export default function CaptureFlow({ shot, onClose, onSubmit }) {
   const [email, setEmail] = useState('');
   const [composing, setComposing] = useState('');
   const [pinyinTable, setPinyinTable] = useState(null);
-  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [countdown, setCountdown] = useState(null);
   const keyboardRef = useRef(null);
@@ -161,12 +180,11 @@ export default function CaptureFlow({ shot, onClose, onSubmit }) {
     if (busy) return;
     setBusy(true);
     try {
-      const id = await onSubmit({ name: trimmedName, email, lang });
-      setCode(id.slice(-6));
+      await onSubmit({ name: trimmedName, email, lang });
       setStep('done');
     } catch (err) {
-      console.error('Capture could not be stored:', err);
-      setStep('error');
+      console.error('Capture was not sent:', err);
+      setStep('failed');
     } finally {
       setBusy(false);
       lastActivityRef.current = Date.now();
@@ -192,7 +210,7 @@ export default function CaptureFlow({ shot, onClose, onSubmit }) {
       if (e.key === 'Enter') {
         e.preventDefault();
         if (step === 'preview') setStep('details');
-        else if (step === 'confirm') submit();
+        else if (step === 'confirm' || step === 'failed') submit();
         else onClose();
       }
     };
@@ -241,9 +259,10 @@ export default function CaptureFlow({ shot, onClose, onSubmit }) {
       {step === 'preview' && (
         <div className="cf-body cf-preview">
           <h2>{t.previewTitle}</h2>
-          <img className="cf-picture" src={shot.url} alt="" draggable={false} />
+          <Picture className="cf-picture" canvas={shot.canvas} maxSide={2048} />
           <div className="cf-actions">
             <button type="button" className="cf-btn" onClick={onClose}>{t.again}</button>
+            <button type="button" className="cf-btn" onClick={onSave}>{t.save}</button>
             <button type="button" className="cf-btn primary" onClick={() => setStep('details')}>{t.send}</button>
           </div>
         </div>
@@ -252,7 +271,7 @@ export default function CaptureFlow({ shot, onClose, onSubmit }) {
       {step === 'details' && (
         <div className="cf-body cf-details">
           <div className="cf-form">
-            <img className="cf-thumb" src={shot.url} alt="" draggable={false} />
+            <Picture className="cf-thumb" canvas={shot.canvas} maxSide={640} />
             <div className="cf-fields">
               {renderField('name', t.name, name, t.nameHint)}
               {renderField('email', t.email, email)}
@@ -287,7 +306,7 @@ export default function CaptureFlow({ shot, onClose, onSubmit }) {
           <p className="cf-big-email">{email}</p>
           <div className="cf-actions">
             <button type="button" className="cf-btn" disabled={busy} onClick={() => { setField('email'); setStep('details'); }}>{t.fix}</button>
-            <button type="button" className="cf-btn primary" disabled={busy} onClick={submit}>{busy ? t.saving : t.confirmSend}</button>
+            <button type="button" className="cf-btn primary" disabled={busy} onClick={submit}>{busy ? t.sending : t.confirmSend}</button>
           </div>
         </div>
       )}
@@ -296,10 +315,21 @@ export default function CaptureFlow({ shot, onClose, onSubmit }) {
         <div className="cf-body cf-done">
           <h2>{t.doneTitle}</h2>
           <p>{t.doneText}</p>
-          <p className="cf-code-label">{t.code}</p>
-          <p className="cf-code">{code}</p>
           <div className="cf-actions">
             <button type="button" className="cf-btn primary" onClick={onClose}>{t.close}</button>
+          </div>
+        </div>
+      )}
+
+      {step === 'failed' && (
+        <div className="cf-body cf-error">
+          <h2>{t.failedTitle}</h2>
+          <p>{t.failedText}</p>
+          <p className="cf-big-email">{email}</p>
+          <div className="cf-actions">
+            <button type="button" className="cf-btn" disabled={busy} onClick={() => { setField('email'); setStep('details'); }}>{t.fix}</button>
+            <button type="button" className="cf-btn" disabled={busy} onClick={onSave}>{t.save}</button>
+            <button type="button" className="cf-btn primary" disabled={busy} onClick={submit}>{busy ? t.sending : t.retry}</button>
           </div>
         </div>
       )}

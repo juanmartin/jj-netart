@@ -1,6 +1,6 @@
 # Capture to email — research and plan
 
-**Status (2026-12-12):** the recommended route is now built — browser form, on-screen keyboard, upload queue and the Netlify functions. How it works and what was tested is in `AGENTS.md`, section "Capture to email"; this document is the research behind it and is not kept in step with the code. Not built: the owner screen, the QR option. Never tried: a real Netlify deploy and a real mailbox.
+**Status (2026-12-16):** a simpler version than the one recommended here is built: the capture is emailed at once by one Netlify Function, with no storage, no queue and no access keys (owner's decision, 2026-12-16). How it works is in `AGENTS.md`, section "Capture to email"; this document is the research behind it and is not kept in step with the code. Never tried: a real mailbox.
 
 **Original status:** a plan. Nothing in the repo implemented any of it when this was written. Written 2026-12-08 from research done 2026-12-07. Updated 2026-12-12: the owner confirmed the Netlify account is on a legacy plan (section 5).
 

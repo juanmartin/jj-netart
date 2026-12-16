@@ -24,14 +24,12 @@ const TEXT = {
     hello: (name) => (name ? `Hi ${name},` : 'Hi,'),
     body: 'Here is the picture you made at the installation. It is attached to this email.',
     thanks: 'Thank you for painting with us.',
-    code: 'Code',
   },
   zh: {
     subject: (show) => `你在 ${show} 创作的图片`,
     hello: (name) => (name ? `${name}，你好：` : '你好：'),
     body: '这是你在装置现场创作的图片，已作为附件随信附上。',
     thanks: '感谢你的参与。',
-    code: '编号',
   },
 };
 
@@ -40,18 +38,17 @@ const TEXT = {
 export function buildMessage(rec, imageBytes) {
   const show = (process.env.MAIL_FROM_NAME || 'Net Art').trim();
   const t = TEXT[rec.lang] || TEXT.en;
-  const code = rec.id.slice(-6);
-  const lines = [t.hello(rec.name), '', t.body, '', t.thanks, '', `${t.code}: ${code}`];
+  const lines = [t.hello(rec.name), t.body, t.thanks];
   return {
     from: { name: show, address: user() },
     to: rec.email,
     subject: t.subject(show),
-    text: lines.join('\n'),
+    text: lines.join('\n\n'),
     html: `<div style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:16px;line-height:1.5;color:#18181b">${
-      [t.hello(rec.name), t.body, t.thanks].map((l) => `<p>${escapeHtml(l)}</p>`).join('')
-    }<p style="color:#71717a;font-size:13px">${escapeHtml(t.code)}: ${code}</p></div>`,
+      lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('')
+    }</div>`,
     attachments: [{
-      filename: `netart-${code}.jpg`,
+      filename: 'netart.jpg',
       content: Buffer.from(imageBytes),
       contentType: 'image/jpeg',
     }],

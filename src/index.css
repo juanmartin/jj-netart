@@ -1224,21 +1224,6 @@ html, body {
   overflow-wrap: anywhere;
 }
 
-.cf-code-label {
-  margin-top: 0.6em;
-  font-family: var(--font-mono);
-  font-size: 0.7em;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-
-.cf-code {
-  font-family: var(--font-mono);
-  font-size: 2.6em;
-  letter-spacing: 0.18em;
-}
-
 .cf-idle {
   position: absolute;
   inset: 0;

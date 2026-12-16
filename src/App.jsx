@@ -10,7 +10,7 @@ import HeaderNav from './components/HeaderNav.jsx';
 import StartScreen from './components/StartScreen.jsx';
 import DebugOverlay from './components/DebugOverlay.jsx';
 import CaptureFlow from './components/CaptureFlow.jsx';
-import { canvasToJpeg, enqueueCapture, initKioskToken, startOutbox } from './utils/captureOutbox.js';
+import { canvasToJpeg, sendCapture } from './utils/sendCapture.js';
 import { useAudioSynth } from './hooks/useAudioSynth.js';
 import { DEFAULT_FOREGROUND_ASSETS, DEFAULT_BACKGROUND_ASSETS, warmImagePoolStaggered } from './utils/assetLoader.js';
 import { SAMPLE_PACK_NAMES } from './utils/sampleLoader.js';
@@ -25,6 +25,17 @@ const REPO_PRESETS_MAP = Object.fromEntries(
 const BLEND_MODES = ['normal', 'difference', 'multiply', 'screen', 'overlay', 'exclusion', 'luminosity', 'color-dodge'];
 
 const randomStartIndex = (arr) => (arr.length > 1 ? Math.floor(Math.random() * arr.length) : 0);
+
+async function downloadPng(canvas) {
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('PNG encoding failed');
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.download = `netart-captura-${Date.now()}.png`;
+  link.href = url;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
 
 export default function App() {
   const [foregroundImages, setForegroundImages] = useState(DEFAULT_FOREGROUND_ASSETS);
@@ -181,73 +192,52 @@ export default function App() {
       // Draws the artwork exactly as shown (see captureFrame.js). The chrome
       // (controls, capture button, overlays) is simply never drawn.
       const canvas = await captureFrame(containerRef.current);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-      if (!blob) throw new Error('PNG encoding failed');
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.download = `netart-captura-${Date.now()}.png`;
-      link.href = url;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      await downloadPng(canvas);
     } catch (err) {
       console.error('Snapshot failed:', err);
     }
   }, [started]);
 
-  // ─── Capture to email (see docs/capture-email-strategies.md) ───
-  // Only on a browser that holds the kiosk token (given once through
-  // `#kiosk=<token>` in the address bar). Everywhere else the capture button
-  // keeps its plain PNG download, and `s` / CAPTURA always download.
-  const [kioskToken, setKioskToken] = useState(initKioskToken);
-  // Typing `#kiosk=…` into the address bar of an open page does not reload it.
-  useEffect(() => {
-    const onHash = () => setKioskToken(initKioskToken());
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
-  }, []);
-  const [captureShot, setCaptureShot] = useState(null); // { blob, url } | { error } while the form is open
+  // ─── Capture to email (see AGENTS.md) ───
+  // The capture button opens the form; `s` / CAPTURA download the PNG at once.
+  const [captureShot, setCaptureShot] = useState(null); // { canvas, jpeg } | { error } while the form is open
   const captureBusyRef = useRef(false);
   const captureOpenRef = useRef(false);
   captureOpenRef.current = captureShot !== null;
 
   const handleCapturePress = useCallback(async () => {
-    if (!kioskToken) { handleSnapshot(); return; }
     if (!containerRef.current || !started || captureBusyRef.current || captureOpenRef.current) return;
     captureBusyRef.current = true;
     try {
       // The picture is taken now, before the form covers the artwork.
       const canvas = await captureFrame(containerRef.current);
-      const blob = await canvasToJpeg(canvas);
-      setCaptureShot({ blob, url: URL.createObjectURL(blob) });
+      // Encoding can take seconds in Chrome (toBlob waits for idle time), so
+      // the form opens at once with the canvas itself and the JPEG is made
+      // while the visitor types. A failed encode surfaces when sending.
+      const jpeg = canvasToJpeg(canvas);
+      jpeg.catch(() => {});
+      setCaptureShot({ canvas, jpeg });
     } catch (err) {
       console.error('Capture failed:', err);
       setCaptureShot({ error: true });
     } finally {
       captureBusyRef.current = false;
     }
-  }, [kioskToken, started, handleSnapshot]);
+  }, [started]);
 
-  const handleCaptureClose = useCallback(() => {
-    setCaptureShot((shot) => {
-      if (shot?.url) URL.revokeObjectURL(shot.url);
-      return null;
-    });
-  }, []);
+  const handleCaptureClose = useCallback(() => setCaptureShot(null), []);
 
-  // Resolves with the capture's id once it is stored on this device.
-  const handleCaptureSubmit = useCallback(({ name, email, lang }) => {
-    if (!captureShot?.blob) return Promise.reject(new Error('No capture to send'));
-    return enqueueCapture({ name, email, lang, blob: captureShot.blob });
+  // Resolves once the email has really been sent.
+  const handleCaptureSubmit = useCallback(async ({ name, email, lang }) => {
+    const blob = await captureShot.jpeg;
+    return sendCapture({ name, email, lang, blob });
   }, [captureShot]);
 
-  // Background uploads of what visitors left, from the first tap on.
-  useEffect(() => {
-    if (!started || !kioskToken) return undefined;
-    return startOutbox({
-      token: kioskToken,
-      onChange: (counts) => { statsRef.current.outbox = counts; },
-    });
-  }, [started, kioskToken]);
+  // "Save image" in the form: the full-quality PNG of the picture shown there.
+  const handleCaptureSave = useCallback(() => {
+    if (!captureShot?.canvas) return;
+    downloadPng(captureShot.canvas).catch((err) => console.error('Saving the capture failed:', err));
+  }, [captureShot]);
 
   const bgIndexRef = useRef(bgIndex);
   const upcomingBgRef = useRef(null); // pre-rolled next index, decoded ahead of mount
@@ -890,7 +880,7 @@ export default function App() {
         </button>
       )}
       {captureShot && (
-        <CaptureFlow shot={captureShot} onClose={handleCaptureClose} onSubmit={handleCaptureSubmit} />
+        <CaptureFlow shot={captureShot} onClose={handleCaptureClose} onSubmit={handleCaptureSubmit} onSave={handleCaptureSave} />
       )}
     </div>
   );

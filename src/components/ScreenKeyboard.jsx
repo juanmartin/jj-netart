@@ -18,7 +18,7 @@ const DOMAINS = {
   en: ['gmail.com', 'outlook.com', 'hotmail.com', 'yahoo.com', 'icloud.com'],
   zh: ['qq.com', '163.com', 'gmail.com', '126.com', 'outlook.com'],
 };
-const MAX_LEN = { email: 254, name: 60 };
+const MAX_LEN = { email: 254, name: 40 };
 const MAX_BUFFER = 24;
 // Characters offered per page: fewer on a phone, where each needs room for a finger.
 const pageSize = () => (Math.min(window.innerWidth, window.innerHeight) < 600 && window.innerWidth < 600 ? 5 : 8);
