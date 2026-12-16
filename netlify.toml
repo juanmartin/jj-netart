@@ -1,0 +1,10 @@
+# The build command and publish folder are set in the Netlify UI and are left
+# alone here. Functions are picked up from netlify/functions/ (the default);
+# their routes, schedule and rate limits are declared in each function file.
+
+# `netlify dev`: the Vite dev server plus the functions, on one address.
+[dev]
+  command = "npm run dev"
+  targetPort = 3000
+  port = 8888
+  autoLaunch = false

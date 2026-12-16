@@ -1,6 +1,8 @@
-# Capture to email — plan (not implemented)
+# Capture to email — research and plan
 
-**Status:** a plan. Nothing in the repo implements any of it. Written 2026-12-08 from research done 2026-12-07. Updated 2026-12-12: the owner confirmed the Netlify account is on a legacy plan (section 5).
+**Status (2026-12-16):** a simpler version than the one recommended here is built: the capture is emailed at once by one Netlify Function, with no storage, no queue and no access keys (owner's decision, 2026-12-16). How it works is in `AGENTS.md`, section "Capture to email"; this document is the research behind it and is not kept in step with the code. Never tried: a real mailbox.
+
+**Original status:** a plan. Nothing in the repo implemented any of it when this was written. Written 2026-12-08 from research done 2026-12-07. Updated 2026-12-12: the owner confirmed the Netlify account is on a legacy plan (section 5).
 
 **What the owner asked for:** at the installation a visitor presses the capture button, types an email address on an on-screen keyboard, and receives the image by email. Worst case, the image is stored together with the address so it can be sent by hand later.
 

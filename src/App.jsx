@@ -9,6 +9,8 @@ import ShortcutsPanel from './components/ShortcutsPanel.jsx';
 import HeaderNav from './components/HeaderNav.jsx';
 import StartScreen from './components/StartScreen.jsx';
 import DebugOverlay from './components/DebugOverlay.jsx';
+import CaptureFlow from './components/CaptureFlow.jsx';
+import { canvasToJpeg, sendCapture } from './utils/sendCapture.js';
 import { useAudioSynth } from './hooks/useAudioSynth.js';
 import { DEFAULT_FOREGROUND_ASSETS, DEFAULT_BACKGROUND_ASSETS, warmImagePoolStaggered } from './utils/assetLoader.js';
 import { SAMPLE_PACK_NAMES } from './utils/sampleLoader.js';
@@ -23,6 +25,17 @@ const REPO_PRESETS_MAP = Object.fromEntries(
 const BLEND_MODES = ['normal', 'difference', 'multiply', 'screen', 'overlay', 'exclusion', 'luminosity', 'color-dodge'];
 
 const randomStartIndex = (arr) => (arr.length > 1 ? Math.floor(Math.random() * arr.length) : 0);
+
+async function downloadPng(canvas) {
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('PNG encoding failed');
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.download = `netart-captura-${Date.now()}.png`;
+  link.href = url;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
 
 export default function App() {
   const [foregroundImages, setForegroundImages] = useState(DEFAULT_FOREGROUND_ASSETS);
@@ -179,18 +192,52 @@ export default function App() {
       // Draws the artwork exactly as shown (see captureFrame.js). The chrome
       // (controls, capture button, overlays) is simply never drawn.
       const canvas = await captureFrame(containerRef.current);
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-      if (!blob) throw new Error('PNG encoding failed');
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.download = `netart-captura-${Date.now()}.png`;
-      link.href = url;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      await downloadPng(canvas);
     } catch (err) {
       console.error('Snapshot failed:', err);
     }
   }, [started]);
+
+  // ─── Capture to email (see AGENTS.md) ───
+  // The capture button opens the form; `s` / CAPTURA download the PNG at once.
+  const [captureShot, setCaptureShot] = useState(null); // { canvas, jpeg } | { error } while the form is open
+  const captureBusyRef = useRef(false);
+  const captureOpenRef = useRef(false);
+  captureOpenRef.current = captureShot !== null;
+
+  const handleCapturePress = useCallback(async () => {
+    if (!containerRef.current || !started || captureBusyRef.current || captureOpenRef.current) return;
+    captureBusyRef.current = true;
+    try {
+      // The picture is taken now, before the form covers the artwork.
+      const canvas = await captureFrame(containerRef.current);
+      // Encoding can take seconds in Chrome (toBlob waits for idle time), so
+      // the form opens at once with the canvas itself and the JPEG is made
+      // while the visitor types. A failed encode surfaces when sending.
+      const jpeg = canvasToJpeg(canvas);
+      jpeg.catch(() => {});
+      setCaptureShot({ canvas, jpeg });
+    } catch (err) {
+      console.error('Capture failed:', err);
+      setCaptureShot({ error: true });
+    } finally {
+      captureBusyRef.current = false;
+    }
+  }, [started]);
+
+  const handleCaptureClose = useCallback(() => setCaptureShot(null), []);
+
+  // Resolves once the email has really been sent.
+  const handleCaptureSubmit = useCallback(async ({ name, email, lang }) => {
+    const blob = await captureShot.jpeg;
+    return sendCapture({ name, email, lang, blob });
+  }, [captureShot]);
+
+  // "Save image" in the form: the full-quality PNG of the picture shown there.
+  const handleCaptureSave = useCallback(() => {
+    if (!captureShot?.canvas) return;
+    downloadPng(captureShot.canvas).catch((err) => console.error('Saving the capture failed:', err));
+  }, [captureShot]);
 
   const bgIndexRef = useRef(bgIndex);
   const upcomingBgRef = useRef(null); // pre-rolled next index, decoded ahead of mount
@@ -282,7 +329,7 @@ export default function App() {
     // The press that dismissed the chrome must not also swap the image.
     if (performance.now() - uiDismissedAtRef.current < 500) return;
     // ignore clicks on UI
-    if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen') || e.target.closest('.capture-fab')) return;
+    if (e.target.closest('.control-panel') || e.target.closest('.settings-drawer') || e.target.closest('.asset-modal-overlay') || e.target.closest('.shortcuts-modal') || e.target.closest('.header-nav') || e.target.closest('.start-screen') || e.target.closest('.capture-fab') || e.target.closest('.capture-flow')) return;
     setFgIndex(prev => {
       if (foregroundImages.length <= 1) return prev;
       let next;
@@ -566,6 +613,8 @@ export default function App() {
   useEffect(() => {
     const handleKey = (e) => {
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      // The capture form owns the keyboard while it is open.
+      if (captureOpenRef.current) return;
 
       // Global: Esc closes any overlay
       if (e.key === 'Escape') {
@@ -692,6 +741,7 @@ export default function App() {
         onCanvasInteract={handleCanvasInteract}
         statsRef={statsRef}
         started={started}
+        paused={captureShot !== null}
       />
       <HeaderNav uiVisible={uiVisible} />
       <ControlPanel
@@ -819,15 +869,18 @@ export default function App() {
         onClose={() => setHelpOpen(false)}
       />
       {!started && <StartScreen onStart={handleStart} />}
-      {captureButtonVisible && !uiVisible && (
+      {captureButtonVisible && !uiVisible && !captureShot && (
         <button
           className="capture-fab"
-          onClick={handleSnapshot}
+          onClick={handleCapturePress}
           aria-label="Captura"
           title="Captura (S) — O to hide"
         >
           <span className="capture-fab-inner" />
         </button>
+      )}
+      {captureShot && (
+        <CaptureFlow shot={captureShot} onClose={handleCaptureClose} onSubmit={handleCaptureSubmit} onSave={handleCaptureSave} />
       )}
     </div>
   );

@@ -44,6 +44,7 @@ magick IN.heic -auto-orient -profile "/System/Library/ColorSync/Profiles/sRGB Pr
 - **Bar:** blend mode (click to cycle), `SETTINGS`, `SND ON/OFF`, `BG` (next background), `CLEAR`, `CAPTURA` (capture), `ASSETS`, `HIDE`, `?`.
 - **Settings drawer:** Stamp Controls, Transform, Lifetime, Foreground, Visual (background and effects), Sound, Presets, Preset Auto, Debug.
 - **Capture** saves a PNG of the artwork exactly as it is on screen (background crop, filter and crossfade included), without the controls. The PNG is saved at CSS-pixel size, so it is softer than a high-density screen when enlarged. Safari and iPhone/iPad browsers have no canvas filter; there the background filter is applied to the capture in JavaScript (`src/utils/cssFilter.js`).
+- **Capture to email:** the round capture button opens a form where the visitor picks English or Chinese, types a name and an email on an on-screen keyboard, and gets the picture by email at once (or saves the PNG). Nothing is stored. It needs `GMAIL_USER` and `GMAIL_APP_PASSWORD` set in Netlify; details in `AGENTS.md`.
 - **Blend mode:** stamps do not blend with the background. The mode only changes how live stamps mix with stamps already baked into the canvas, which is visible when `decay` is 0.
 
 ## Presets
@@ -67,8 +68,12 @@ magick IN.heic -auto-orient -profile "/System/Library/ColorSync/Profiles/sRGB Pr
 src/main.jsx -> App.jsx                  all app state
 src/components/                          NetArtCanvas, BackgroundLayer, ControlPanel, AssetManagerModal,
                                          ShortcutsPanel, StartScreen, DebugOverlay, HeaderNav (renders nothing)
+                                         CaptureFlow + ScreenKeyboard (capture-to-email form)
 src/hooks/useAudioSynth.js               pad synth + sampler + shared delay
-src/utils/                               assetLoader, sampleLoader, presetStorage, captureFrame, cssFilter, fullscreen
+src/utils/                               assetLoader, sampleLoader, presetStorage, captureFrame, cssFilter, fullscreen,
+                                         sendCapture (JPEG + upload for the email form)
+src/data/pinyinTable.js                  pinyin -> Chinese characters for the form's keyboard (generated)
+netlify/functions/, netlify/lib/         the function that emails a capture
 src/presets/*.json                       default, chinos_delay, dragon_chino_delay, dragon_esp,
                                          español_agudo, español_delay_invert, Random_flower_all
 src/index.css                            the single stylesheet
